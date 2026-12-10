@@ -1,0 +1,229 @@
+/* O próprio repositório no GitHub é o banco de dados.
+   Os dados ficam no ramo "dados" (o site é publicado do ramo "main"), em arquivos cifrados:
+     chaves.json            senhas embrulhadas (só texto cifrado; usado na tela de login)
+     cadastros.json.enc     pessoas, departamentos, centros, unidades, motivos, parâmetros
+     montagens.json.enc     RCs em montagem
+     s/AAAA-MM.json.enc     solicitações abertas naquele mês
+     anexos/<id>.enc        arquivos anexados
+   Leitura: a página consulta o ramo a cada 20 s (resposta 304 quando nada mudou, sem custo) e baixa
+   só os arquivos que mudaram. Gravação: lê a versão mais nova do arquivo, aplica a mudança e grava
+   com o "sha" dela; se outra pessoa gravou no meio, o GitHub recusa e a mudança é reaplicada. */
+const Loja = (() => {
+  let cfg = null;
+  let chave = null;
+  const arquivos = {}; // caminho -> {sha, dado}
+  let refSha = null;
+  let etag = null;
+  let versao = 0;
+  const ouvintes = new Set();
+  let estado = { situacao: 'ok', quando: null, salvando: 0 };
+
+  const avisar = () => ouvintes.forEach((f) => { try { f(estado); } catch (e) { console.error(e); } });
+  const mudar = (x) => { estado = { ...estado, ...x }; avisar(); };
+  const api = (p) => `${cfg.api}/repos/${cfg.repo}${p}`;
+  const espera = (ms) => new Promise((r) => setTimeout(r, ms));
+  const cifrado = (p) => p.endsWith('.enc');
+
+  async function req(url, opt = {}) {
+    const headers = { Accept: 'application/vnd.github+json', ...(opt.headers || {}) };
+    if (cfg.token) headers.Authorization = `Bearer ${cfg.token}`;
+    const r = await fetch(url, { ...opt, headers, cache: 'no-store' });
+    if (r.status === 401 || r.status === 403) {
+      const t = await r.clone().text();
+      if (/rate limit/i.test(t)) throw new Error('Limite de uso do GitHub atingido. Tente de novo em alguns minutos.');
+      throw new Error('O GitHub recusou o acesso (token vencido ou sem permissão). Avise o administrador.');
+    }
+    return r;
+  }
+
+  async function lerConteudo(txt, caminho) {
+    const obj = JSON.parse(txt);
+    return cifrado(caminho) ? Cripto.decifrarJSON(chave, obj) : obj;
+  }
+
+  async function blob(sha, caminho) {
+    const k = `compras:blob:${sha}`;
+    let txt = null;
+    try { txt = localStorage.getItem(k); } catch { /* sem cache */ }
+    if (!txt) {
+      const r = await req(api(`/git/blobs/${sha}`));
+      if (!r.ok) throw new Error(`Falha ao ler ${caminho} (${r.status})`);
+      txt = Cripto.td.decode(Cripto.b64.de((await r.json()).content));
+      if (!caminho.startsWith('anexos/')) try { localStorage.setItem(k, txt); } catch { /* cache cheio */ }
+    }
+    return txt;
+  }
+
+  /** Confere se algo mudou no ramo de dados e baixa só o que mudou. Devolve true se mudou. */
+  async function sincronizar() {
+    try {
+      const r = await req(api(`/git/ref/heads/${cfg.ramo}`), { headers: etag ? { 'If-None-Match': etag } : {} });
+      if (r.status === 304) { mudar({ situacao: 'ok', quando: new Date() }); return false; }
+      if (r.status === 404) throw new Error(`O ramo "${cfg.ramo}" não existe no repositório.`);
+      if (!r.ok) throw new Error(`GitHub respondeu ${r.status}`);
+      etag = r.headers.get('ETag');
+      const sha = (await r.json()).object.sha;
+      if (sha === refSha) { mudar({ situacao: 'ok', quando: new Date() }); return false; }
+      const t = await req(api(`/git/trees/${sha}?recursive=1`));
+      if (!t.ok) throw new Error(`GitHub respondeu ${t.status}`);
+      const arvore = (await t.json()).tree.filter((x) => x.type === 'blob' && !x.path.startsWith('anexos/'));
+      const vistos = new Set();
+      let mudou = false;
+      await Promise.all(arvore.map(async (x) => {
+        vistos.add(x.path);
+        if (arquivos[x.path]?.sha === x.sha) return;
+        arquivos[x.path] = { sha: x.sha, dado: await lerConteudo(await blob(x.sha, x.path), x.path) };
+        mudou = true;
+      }));
+      Object.keys(arquivos).forEach((p) => { if (!vistos.has(p)) { delete arquivos[p]; mudou = true; } });
+      refSha = sha;
+      if (mudou) versao++;
+      mudar({ situacao: 'ok', quando: new Date() });
+      return mudou;
+    } catch (e) {
+      mudar({ situacao: 'erro', erro: e.message });
+      throw e;
+    }
+  }
+
+  /** Aplica `mutar(dadoAtual)` sobre a versão mais nova do arquivo e grava. `mutar` devolve o novo dado
+   *  (ou undefined para não gravar). É reaplicada se houver conflito com outra pessoa. */
+  async function gravar(caminho, mutar, msg = 'Atualiza dados') {
+    mudar({ salvando: estado.salvando + 1 });
+    try {
+      for (let tentativa = 0; tentativa < 6; tentativa++) {
+        const r = await req(api(`/contents/${encodeURI(caminho)}?ref=${cfg.ramo}`));
+        let sha = null;
+        let atual;
+        if (r.ok) {
+          const j = await r.json();
+          sha = j.sha;
+          const b64 = j.content || (j.size ? (await (await req(api(`/git/blobs/${j.sha}`))).json()).content : '');
+          atual = await lerConteudo(Cripto.td.decode(Cripto.b64.de(b64)) || 'null', caminho);
+        } else if (r.status !== 404) {
+          throw new Error(`Falha ao ler ${caminho} (${r.status})`);
+        }
+        const novo = mutar(atual === undefined ? undefined : structuredClone(atual));
+        if (novo === undefined) return atual;
+        const txt = cifrado(caminho) ? JSON.stringify(await Cripto.cifrarJSON(chave, novo)) : JSON.stringify(novo, null, 1);
+        const corpo = { message: msg, content: Cripto.b64.para(Cripto.te.encode(txt)), branch: cfg.ramo };
+        if (sha) corpo.sha = sha;
+        const w = await req(api(`/contents/${encodeURI(caminho)}`),
+          { method: 'PUT', body: JSON.stringify(corpo), headers: { 'Content-Type': 'application/json' } });
+        if (w.ok) {
+          const j = await w.json();
+          arquivos[caminho] = { sha: j.content.sha, dado: novo };
+          versao++;
+          etag = null; // na próxima consulta, compara a árvore (pode haver gravações de outras pessoas no meio)
+          try { localStorage.setItem(`compras:blob:${j.content.sha}`, txt); } catch { /* cache cheio */ }
+          avisar();
+          return novo;
+        }
+        if (w.status === 409 || w.status === 422) { await espera(250 * (tentativa + 1) + Math.random() * 300); continue; }
+        throw new Error(`O GitHub recusou a gravação (${w.status}).`);
+      }
+      throw new Error('Muitas pessoas gravando ao mesmo tempo. Tente de novo.');
+    } finally {
+      mudar({ salvando: estado.salvando - 1, quando: new Date() });
+    }
+  }
+
+  async function gravarAnexo(caminho, u8, msg = 'Anexo') {
+    const txt = JSON.stringify(await Cripto.cifrar(chave, u8));
+    mudar({ salvando: estado.salvando + 1 });
+    try {
+      const w = await req(api(`/contents/${encodeURI(caminho)}`), {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: msg, content: Cripto.b64.para(Cripto.te.encode(txt)), branch: cfg.ramo }),
+      });
+      if (!w.ok) throw new Error(`Falha ao enviar o anexo (${w.status}).`);
+    } finally {
+      mudar({ salvando: estado.salvando - 1 });
+    }
+  }
+
+  async function lerAnexo(caminho) {
+    const r = await req(api(`/contents/${encodeURI(caminho)}?ref=${cfg.ramo}`));
+    if (!r.ok) throw new Error('Anexo não encontrado.');
+    const j = await r.json();
+    const txt = Cripto.td.decode(Cripto.b64.de(j.content ? j.content : (await (await req(api(`/git/blobs/${j.sha}`))).json()).content));
+    return Cripto.decifrar(chave, JSON.parse(txt));
+  }
+
+  async function iniciar(config, rawK) {
+    cfg = { api: 'https://api.github.com', ramo: 'dados', ...config };
+    chave = await Cripto.chave(rawK);
+    await sincronizar();
+  }
+
+  return {
+    iniciar, sincronizar, gravar, gravarAnexo, lerAnexo,
+    dado: (p) => arquivos[p]?.dado,
+    caminhos: () => Object.keys(arquivos),
+    ouvir: (f) => { ouvintes.add(f); return () => ouvintes.delete(f); },
+    estado: () => estado,
+    versao: () => versao,
+  };
+})();
+
+/* Camada de dados da aplicação, por cima da Loja. */
+const Dados = (() => {
+  const CAD = 'cadastros.json.enc';
+  const MONT = 'montagens.json.enc';
+  const CHAVES = 'chaves.json';
+  const fatia = (iso) => `s/${iso.slice(0, 7)}.json.enc`;
+
+  function todas() {
+    const out = [];
+    for (const p of Loja.caminhos()) if (p.startsWith('s/')) for (const s of Loja.dado(p) || []) out.push(s);
+    return out;
+  }
+  let _cache = { versao: -1, lista: [], mapa: new Map() };
+  function indice() {
+    if (_cache.versao === Loja.versao()) return _cache;
+    const lista = todas();
+    _cache = { versao: Loja.versao(), lista, mapa: new Map(lista.map((s) => [s.id, s])) };
+    return _cache;
+  }
+
+  const id = (pref) => `${pref}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+  function caminhoDe(sid) {
+    for (const p of Loja.caminhos()) if (p.startsWith('s/') && (Loja.dado(p) || []).some((s) => s.id === sid)) return p;
+    return null;
+  }
+
+  return {
+    id,
+    cad: () => Loja.dado(CAD) || { usuarios: [], departamentos: [], centros: [], unidades: [], motivos: [], parametros: {} },
+    montagens: () => Loja.dado(MONT) || [],
+    chaves: () => Loja.dado(CHAVES) || {},
+    todas: () => indice().lista,
+    sol: (sid) => indice().mapa.get(sid),
+    criar: (s) => Loja.gravar(fatia(s.criado), (arr) => [...(arr || []), s], 'Nova solicitação'),
+    alterar(sid, fn, msg = 'Atualiza solicitação') {
+      const p = caminhoDe(sid);
+      if (!p) return Promise.reject(new Error('Solicitação não encontrada.'));
+      return Loja.gravar(p, (arr) => {
+        const s = (arr || []).find((x) => x.id === sid);
+        if (!s) throw new Error('Solicitação não encontrada.');
+        fn(s);
+        return arr;
+      }, msg);
+    },
+    /** Altera várias solicitações agrupando por arquivo (uma gravação por mês). */
+    async alterarVarias(sids, fn, msg = 'Atualiza solicitações') {
+      const porArq = new Map();
+      for (const sid of sids) {
+        const p = caminhoDe(sid);
+        if (p) porArq.set(p, [...(porArq.get(p) || []), sid]);
+      }
+      for (const [p, ids] of porArq) {
+        await Loja.gravar(p, (arr) => { for (const s of arr || []) if (ids.includes(s.id)) fn(s); return arr; }, msg);
+      }
+    },
+    alterarCad: (fn, msg = 'Atualiza cadastros') => Loja.gravar(CAD, (c) => { fn(c); return c; }, msg),
+    alterarMontagens: (fn, msg = 'Atualiza montagem de RC') => Loja.gravar(MONT, (m) => fn(m || []), msg),
+    alterarChaves: (fn, msg = 'Atualiza acessos') => Loja.gravar(CHAVES, (c) => { const x = c || {}; fn(x); return x; }, msg),
+  };
+})();

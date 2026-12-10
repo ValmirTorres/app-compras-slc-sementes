@@ -1,0 +1,1330 @@
+/* Compras SLC Sementes: interface. Páginas por endereço (#/minhas, #/compras, #/s/<id>…),
+   ações por formulários com data-acao e botões com data-click. */
+'use strict';
+
+// ------------------------------------------------------------------ utilidades
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+function dataCurta(x) {
+  if (!x) return '—';
+  const [a, m, d] = R.dia(x).split('-');
+  const s = `${+d} ${MESES[+m - 1]}`;
+  return +a === new Date().getFullYear() ? s : `${s} ${a}`;
+}
+function dataHora(x) {
+  if (!x) return '—';
+  const d = R.dia(x).split('-').reverse().join('/');
+  const h = String(x).slice(11, 16);
+  return h ? `${d} ${h}` : d;
+}
+const moeda = (n) => (n == null ? '—' : Number(n).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }));
+const numero = (n) => (n == null || n === '' ? '' : Number(n).toLocaleString('pt-BR', { maximumFractionDigits: 3 }));
+function lerNum(txt) {
+  let t = String(txt ?? '').replace(/R\$|\s/g, '');
+  if (!t) return null;
+  if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.');
+  else if (/^\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, '');
+  const n = Number(t);
+  return Number.isFinite(n) ? n : NaN;
+}
+const digitos = (t) => String(t || '').replace(/\D/g, '');
+const numSap = (t) => { const d = digitos(t); return d.length >= 6 && d.length <= 12 ? d : null; };
+const qtdTexto = (s) => `${numero(s.qtd)} ${s.un}${s.emb ? ` de ${s.emb}` : ''}`;
+const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
+
+const App = { usuario: null, rawK: null, cfg: null, flash: [], sujo: false, pendente: false };
+const cad = () => Dados.cad();
+const pessoa = (id) => cad().usuarios.find((u) => u.id === id);
+const nomeDe = (id) => pessoa(id)?.nome || '—';
+const iniciais = (nome) => (nome || '?').split(/\s+/).filter(Boolean).map((p) => p[0]).slice(0, 2).join('').toUpperCase();
+const centroDe = (cod) => cad().centros.find((c) => c.codigo === cod);
+const rotuloCentro = (cod) => { const c = centroDe(cod); return c?.descricao ? `${cod} · ${c.descricao}` : cod; };
+const comprador = () => R.comprador(App.usuario);
+const prazosAtuais = () => R.prazos(cad());
+const textoBusca = (s) => [s.titulo, s.cod, s.rc, s.oc, s.forn, s.desc, s.marca, nomeDe(s.por)].join(' ').toLowerCase();
+
+function reg(s, txt, tipo = 'evento') {
+  (s.hist ||= []).push({ em: R.agora(), por: App.usuario.id, tipo, txt });
+  s.atualizado = R.agora();
+}
+function flash(txt, tipo = 'ok') { App.flash.push({ txt, tipo }); }
+
+// ------------------------------------------------------------------ rotas
+function rota() {
+  const h = location.hash.slice(1) || '/';
+  const [p, q = ''] = h.split('?');
+  return { partes: p.split('/').filter(Boolean), q: Object.fromEntries(new URLSearchParams(q)) };
+}
+function link(path, q = {}) {
+  const qs = new URLSearchParams(Object.entries(q).filter(([, v]) => v !== '' && v != null && v !== false)).toString();
+  return `#${path}${qs ? `?${qs}` : ''}`;
+}
+const ir = (h) => { if (location.hash === h) render(); else location.hash = h; };
+
+// ------------------------------------------------------------------ peças visuais
+const SIMBOLO = (t = 30) => `<svg width="${t}" height="${Math.round(t * 36.8 / 40.3)}" viewBox="11.5 -0.5 40.3 36.8" aria-hidden="true" fill="#70ac62"><path d="M33.9 27.31v7.92c0 .36.33.63.68.56 8-1.53 14.41-7.57 16.51-15.38.1-.36-.17-.72-.55-.72h-9.05c-4.19 0-7.59 3.41-7.59 7.62Z"/><path d="M21.68 19.69h-9.06c-.38 0-.65.36-.55.72 2.1 7.81 8.51 13.85 16.51 15.38.36.07.69-.2.69-.56v-7.92c0-4.21-3.4-7.62-7.59-7.62Z"/><path d="M43.69 0h-9.06c-.38 0-.65.36-.55.72 2.1 7.81 8.51 13.85 16.51 15.38.35.07.68-.2.68-.56V7.62C51.27 3.41 47.88 0 43.69 0Z"/><path d="M11.89 7.62v7.92c0 .36.33.63.68.56 8-1.53 14.41-7.57 16.51-15.38.1-.36-.17-.72-.54-.72h-9.06c-4.19 0-7.59 3.41-7.59 7.62Z"/></svg>`;
+const TEMA = `<button type="button" class="tema" data-click="tema" aria-label="Alternar tema claro ou escuro" title="Tema claro / escuro"><svg class="i-sol" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="i-lua" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>`;
+
+const chipStatus = (s) => { const st = R.status(s); return `<span class="chip st-${st}">${R.NOME[st]}</span>`; };
+const chipPrazo = (s) => { const p = R.prazo(s); return `<span class="pz pz-${p.situacao}">${p.texto}</span>`; };
+const alta = (s) => (s.prio === 'ALTA' ? '<span class="alta">Alta</span>' : '');
+const chipUrg = (u) => `<span class="urg u-${u.nivel}">${u.nome}</span>`;
+function track(s, { big = false, mini = false } = {}) {
+  const st = R.status(s);
+  const cls = `track${big ? ' big' : ''}${mini ? ' mini' : ''}${st === 'aguardando_info' ? ' parada' : ''}${st === 'cancelada' ? ' cancelada' : ''}`;
+  return `<div class="${cls}" role="img" aria-label="Etapa: ${R.NOME[st]}">${R.progresso(s).map((p) =>
+    `<div class="${p.estado}"><b>${p.nome}</b>${big && p.data ? `<small>${dataCurta(p.data)}</small>` : ''}</div>`).join('')}</div>`;
+}
+const opcoes = (lista, sel, valor = (x) => x, rotulo = (x) => x) => lista.map((x) =>
+  `<option value="${esc(valor(x))}" ${String(valor(x)) === String(sel ?? '') ? 'selected' : ''}>${esc(rotulo(x))}</option>`).join('');
+
+// ------------------------------------------------------------------ layout
+function layout(corpo) {
+  const u = App.usuario;
+  const p = rota().partes[0] || '';
+  const nav = comprador()
+    ? [['compras', 'Compras'], ['painel', 'Painel'], ['historico', 'Histórico']]
+    : [['minhas', 'Minhas solicitações']];
+  const fl = App.flash.map((f) => `<div class="flash ${f.tipo}" role="status">${esc(f.txt)}</div>`).join('');
+  App.flash = [];
+  return `<header class="top"><div class="wrap">
+    <a class="brand" href="${comprador() ? '#/compras' : '#/minhas'}">${SIMBOLO(30)}<span class="bt"><small>SLC Sementes</small>Compras</span></a>
+    <nav class="nav" aria-label="Principal">${nav.map(([k, n]) => `<a href="#/${k}" class="${p === k ? 'on' : ''}">${n}</a>`).join('')}</nav>
+    <div class="me">
+      <span class="sync" id="sync" aria-live="polite"></span>
+      ${TEMA}
+      <a class="btn sm light" href="#/nova">+ Nova solicitação</a>
+      <details><summary aria-label="Menu do usuário"><span class="av">${esc(iniciais(u.nome))}</span></summary>
+        <div class="menu">
+          <div class="who"><b>${esc(u.nome)}</b><div class="tiny muted">${{ solicitante: 'Solicitante', suprimentos: 'Comprador', admin: 'Administrador' }[u.papel]}${u.dep ? ` · ${esc(u.dep)}` : ''}</div></div>
+          ${comprador() ? '<a href="#/minhas">Minhas solicitações</a>' : ''}
+          ${u.papel === 'admin' ? '<a href="#/admin/usuarios">Pessoas e acessos</a><a href="#/admin/cadastros">Cadastros</a>' : ''}
+          <a href="#/senha">Trocar senha</a><hr><button data-click="sair">Sair</button>
+        </div></details>
+    </div></div></header>
+  <main><div class="wrap">${fl}${corpo}</div></main>`;
+}
+
+function atualizarSync() {
+  const el = document.getElementById('sync');
+  if (!el) return;
+  const e = Loja.estado();
+  if (App.pendente) { el.innerHTML = '<button class="link" data-click="recarregar">Há novidades · atualizar</button>'; return; }
+  if (e.salvando > 0) el.textContent = 'Salvando…';
+  else if (e.situacao === 'erro') { el.textContent = 'Sem conexão'; el.title = e.erro || ''; }
+  else el.textContent = e.quando ? `Atualizado ${String(e.quando.getHours()).padStart(2, '0')}:${String(e.quando.getMinutes()).padStart(2, '0')}` : '';
+}
+
+// ------------------------------------------------------------------ render
+const PAGINAS = {};
+function render() {
+  const { partes, q } = rota();
+  if (!App.usuario) return;
+  if (App.usuario.trocar && partes[0] !== 'senha') { location.hash = '#/senha'; return; }
+  let p = partes[0] || (comprador() ? 'compras' : 'minhas');
+  if (!PAGINAS[p]) p = comprador() ? 'compras' : 'minhas';
+  let html;
+  try {
+    html = PAGINAS[p](partes.slice(1), q);
+  } catch (e) {
+    console.error(e);
+    html = `<div class="card empty"><h2>Não foi possível abrir esta página</h2><p>${esc(e.message)}</p></div>`;
+  }
+  if (html == null) return;
+  document.getElementById('app').innerHTML = layout(html);
+  document.title = `${document.querySelector('main h1')?.textContent || 'Compras'} · SLC Sementes`;
+  App.sujo = false;
+  App.pendente = false;
+  depois();
+  atualizarSync();
+}
+let _depois = [];
+const aoRenderizar = (f) => _depois.push(f);
+function depois() { const fs = _depois; _depois = []; fs.forEach((f) => f()); }
+
+// ------------------------------------------------------------------ cartões / listas
+function cartao(s, acao) {
+  const st = R.status(s);
+  return `<a class="card sol ${acao ? 'todo' : ''}" href="#/s/${s.id}">
+    <div><div class="t">${esc(s.titulo)}</div><div class="meta">${esc(s.cod)} · aberta em ${dataCurta(s.criado)}</div></div>
+    ${acao ? `<span class="acao">${acao}</span>` : ''}
+    <div><div class="etapa" style="margin:0 0 8px">${R.NOME[st]}</div>${track(s, { mini: true })}</div>
+    <div class="rod"><span>Precisa até <b class="num">${dataCurta(s.precisa)}</b></span><span>${chipPrazo(s)} ${alta(s)}</span></div>
+  </a>`;
+}
+
+PAGINAS.minhas = (_, q) => {
+  const u = App.usuario;
+  let minhas = Dados.todas().filter((s) => s.por === u.id).sort((a, b) => b.criado.localeCompare(a.criado));
+  const busca = (q.q || '').trim().toLowerCase();
+  if (busca) minhas = minhas.filter((s) => textoBusca(s).includes(busca));
+  const acao = minhas.filter((s) => R.precisaDeMim(s));
+  const ids = new Set(acao.map((s) => s.id));
+  const resto = minhas.filter((s) => !ids.has(s.id));
+  const and = resto.filter(R.aberta);
+  const conc = resto.filter((s) => !R.aberta(s));
+  const aba = q.aba === 'concluidas' ? 'concluidas' : 'andamento';
+  const todas = aba === 'andamento' ? and : conc;
+  const lista = todas.slice(0, 60);
+  let corpo;
+  if (lista.length) corpo = `<div class="cards">${lista.map((s) => cartao(s)).join('')}</div>${todas.length > lista.length ? `<p class="muted small" style="margin-top:16px">Mostrando as ${lista.length} mais recentes. Use a busca para achar outras.</p>` : ''}`;
+  else if (!acao.length) corpo = `<div class="card empty">${busca ? `<h2>Nada encontrado para “${esc(q.q)}”</h2><p>Tente outro termo.</p>` : aba === 'concluidas' ? '<h2>Nenhuma compra concluída ainda</h2>' : '<h2>Nenhuma compra em andamento</h2><p>Precisa de algo? Abra uma solicitação e acompanhe por aqui.</p><a class="btn pri" href="#/nova">+ Nova solicitação</a>'}</div>`;
+  else corpo = `<p class="muted">Nada mais ${aba === 'andamento' ? 'em andamento' : 'concluído'}.</p>`;
+  return `<div class="head"><div><h1>Minhas solicitações</h1><p class="muted">Acompanhe cada compra da abertura até a entrega.</p></div>
+    <form class="filters" data-busca="minhas" role="search"><input type="hidden" name="aba" value="${aba}"><input type="search" name="q" value="${esc(q.q || '')}" placeholder="Buscar item, RC ou pedido" aria-label="Buscar"></form></div>
+    ${acao.length ? `<section style="margin-bottom:48px"><h2 style="margin-bottom:16px">Precisa de você</h2><div class="cards">${acao.map((s) => cartao(s, R.precisaDeMim(s))).join('')}</div></section>` : ''}
+    <div style="margin-bottom:20px"><nav class="tabs" aria-label="Situação">
+      <a href="${link('/minhas', { aba: 'andamento', q: q.q })}" class="${aba === 'andamento' ? 'on' : ''}">Em andamento<span class="c">${and.length}</span></a>
+      <a href="${link('/minhas', { aba: 'concluidas', q: q.q })}" class="${aba === 'concluidas' ? 'on' : ''}">Concluídas<span class="c">${conc.length}</span></a>
+    </nav></div>${corpo}`;
+};
+
+// ------------------------------------------------------------------ formulário
+function itemForm(n, s = {}, travado = false) {
+  const p = `i${n}-`;
+  const un = cad().unidades.filter((u) => u.ativo !== false || u.sigla === s.un);
+  const grupos = [...new Set(un.map((u) => u.grupo))];
+  const emb = un.find((u) => u.sigla === s.un)?.grupo === 'Embalagem';
+  const ro = travado ? 'readonly' : '';
+  const det = s.desc || s.marca || s.sap || s.link;
+  return `<div class="it" data-item>
+    <div class="ihead"><b data-num>Item</b>${travado ? '<span class="tiny muted">Já tem RC: só o comprador altera</span>' : '<button type="button" class="link warn small" data-click="remover-item">Remover</button>'}</div>
+    <div><label class="f" for="${p}titulo">O que você precisa? <span class="req">*</span></label>
+      <input type="text" id="${p}titulo" name="${p}titulo" value="${esc(s.titulo)}" maxlength="160" placeholder="Ex.: Luva nitrílica tamanho M" ${ro}></div>
+    <div class="irow">
+      <div><label class="f" for="${p}qtd">Quantidade <span class="req">*</span></label>
+        <input type="text" inputmode="decimal" id="${p}qtd" name="${p}qtd" value="${esc(numero(s.qtd))}" data-qtd autocomplete="off" ${ro}></div>
+      <div><label class="f" for="${p}un">Unidade <span class="req">*</span></label>
+        <div class="unrow"><select id="${p}un" name="${p}un" data-un ${travado ? 'disabled' : ''}><option value="">Escolha</option>
+          ${grupos.map((g) => `<optgroup label="${esc(g)}">${un.filter((u) => u.grupo === g).map((u) => `<option value="${esc(u.sigla)}" data-emb="${u.grupo === 'Embalagem' ? 1 : 0}" ${u.sigla === s.un ? 'selected' : ''}>${esc(u.nome)} (${esc(u.sigla)})</option>`).join('')}</optgroup>`).join('')}
+        </select>${travado ? `<input type="hidden" name="${p}un" value="${esc(s.un)}">` : ''}
+        <input type="text" name="${p}emb" value="${esc(s.emb)}" maxlength="40" placeholder="com quanto?" aria-label="Conteúdo de cada embalagem, ex.: 100 un" data-emb-campo ${emb ? '' : 'hidden'} ${ro}></div></div>
+      <div class="preco"><label class="f" for="${p}preco">Preço por unidade</label>
+        <input type="text" inputmode="decimal" id="${p}preco" name="${p}preco" value="${s.preco != null ? esc(numero(s.preco)) : ''}" placeholder="R$ aproximado" data-preco autocomplete="off" ${s.id && s.preco == null ? 'disabled' : ''} ${ro}>
+        <label class="check small" style="margin-top:4px"><input type="checkbox" name="${p}sem_preco" value="1" data-sem-preco ${s.id && s.preco == null ? 'checked' : ''} ${travado ? 'disabled' : ''}> Não sei</label></div>
+    </div>
+    <details class="idet" ${det ? 'open' : ''}><summary>+ Especificação, marca, código SAP, foto ou link</summary>
+      <div style="margin-top:16px"><label class="f" for="${p}desc">Especificação</label>
+        <textarea id="${p}desc" name="${p}desc" rows="2" placeholder="Medidas, material, cor… quanto mais detalhe, mais rápido o comprador acha o item certo." ${ro}>${esc(s.desc)}</textarea></div>
+      <div class="grid2">
+        <div><label class="f" for="${p}marca">Marca e modelo</label><input type="text" id="${p}marca" name="${p}marca" value="${esc(s.marca)}" maxlength="160" ${ro}></div>
+        <div><label class="f" for="${p}sap">Código SAP</label><input type="text" id="${p}sap" name="${p}sap" value="${esc(s.sap)}" maxlength="40" placeholder="Se souber" ${ro}></div>
+        <div><label class="f" for="${p}link">Link de referência</label><input type="url" id="${p}link" name="${p}link" value="${esc(s.link)}" placeholder="https://" ${ro}></div>
+        <div><label class="f" for="${p}foto">Foto do produto</label><input type="file" id="${p}foto" name="${p}foto" accept="image/*"></div>
+      </div></details>
+    <div class="itot">Total do item: <b class="num" data-itot>—</b></div>
+  </div>`;
+}
+
+function paginaForm(s, base) {
+  const c = cad();
+  const v = s || base || { dep: App.usuario.dep };
+  const pz = prazosAtuais();
+  const trav = s ? R.travada(App.usuario, s) : false;
+  return `${s ? `<a class="back" href="#/s/${s.id}">← Voltar sem salvar</a>` : ''}
+  <div class="head"><div><h1>${s ? 'Editar solicitação' : 'Nova solicitação'}</h1>
+    <p class="muted">${s ? 'As alterações ficam registradas no histórico.' : 'O comprador junta seu pedido a uma RC no SAP e você acompanha aqui até a entrega.'}</p></div></div>
+  <form data-acao="salvar-sol" id="form-sol" novalidate style="max-width:860px">
+    ${s ? `<input type="hidden" name="sid" value="${s.id}">` : ''}
+    <section class="card step"><h2><i>1</i>O que comprar</h2>
+      <p class="hint">${s ? 'Para pedir outro item, abra uma nova solicitação.' : 'Precisa de mais de uma coisa? Adicione outros itens: cada um vira uma solicitação e é acompanhado separadamente.'}</p>
+      <div id="itens">${itemForm(0, s || (base ? { ...base, id: undefined } : {}), trav)}</div>
+      ${s ? '' : '<button type="button" class="btn" data-click="add-item" style="margin-top:16px">+ Outro item</button>'}
+    </section>
+    <section class="card step"><h2><i>2</i>Para onde e quando</h2><p class="hint">Define o centro de custo da RC e o prazo que o comprador vai perseguir.</p>
+      <div class="grid2">
+        <div><label class="f" for="dep">Departamento <span class="req">*</span></label><select id="dep" name="dep"><option value="">Escolha</option>${opcoes(c.departamentos.filter((d) => d.ativo !== false || d.nome === v.dep), v.dep, (d) => d.nome, (d) => d.nome)}</select></div>
+        <div><label class="f" for="centro">Centro <span class="req">*</span></label><select id="centro" name="centro"><option value="">Escolha</option>${opcoes(c.centros.filter((x) => x.ativo !== false || x.codigo === v.centro), v.centro, (x) => x.codigo, (x) => (x.descricao ? `${x.codigo} · ${x.descricao}` : x.codigo))}</select></div>
+        <div><span class="f">Prioridade <span class="req">*</span></span><div class="seg prio" role="radiogroup" aria-label="Prioridade">
+          ${Object.entries(R.PRIO).map(([k, n]) => `<label><input type="radio" name="prio" value="${k}" data-prazo="${pz[k]}" ${v.prio === k ? 'checked' : ''}><span>${n}<small>~${pz[k]} dias</small></span></label>`).join('')}</div></div>
+        <div><label class="f" for="precisa">Preciso receber até <span class="req">*</span></label>
+          <input type="date" id="precisa" name="precisa" value="${esc(s ? s.precisa : '')}" ${s ? '' : `min="${R.hoje()}"`}><div class="hint" id="hint-prazo"></div></div>
+        <div><span class="f">Categoria <span class="req">*</span></span><div class="seg" role="radiogroup" aria-label="Categoria">
+          <label><input type="radio" name="cat" value="OPEX" ${v.cat === 'OPEX' ? 'checked' : ''}><span>OPEX<small>consumo</small></span></label>
+          <label><input type="radio" name="cat" value="CAPEX" ${v.cat === 'CAPEX' ? 'checked' : ''}><span>CAPEX<small>investimento</small></span></label></div>
+          <div class="hint" id="hint-capex" ${v.cat === 'CAPEX' ? '' : 'hidden'}>CAPEX precisa de número de imobilizado; o comprador cuida disso.</div></div>
+      </div></section>
+    <section class="card step"><h2><i>3</i>Por que comprar</h2><p class="hint">Uma boa justificativa evita idas e vindas.</p>
+      <div class="col" style="gap:20px">
+        <div><label class="f" for="just">Para que será usado <span class="req">*</span></label><textarea id="just" name="just" placeholder="Para que será usado e por que agora.">${esc(v.just)}</textarea></div>
+        <div><label class="f" for="impactos">O que acontece se não chegar a tempo? <span class="req" id="req-impactos" ${v.prio === 'ALTA' ? '' : 'hidden'}>*</span></label><textarea id="impactos" name="impactos" placeholder="Ex.: o laboratório para as análises de germinação.">${esc(v.impactos)}</textarea></div>
+        <details class="idet" ${v.obs ? 'open' : ''}><summary>+ Observações e anexos (orçamentos, propostas)</summary>
+          <div class="col" style="gap:20px;margin-top:16px">
+            <div><label class="f" for="obs">Observações</label><textarea id="obs" name="obs" placeholder="Fornecedor sugerido, compra anterior, armazenamento…">${esc(v.obs)}</textarea></div>
+            <div><label class="f" for="anexos">Anexos</label><input type="file" id="anexos" name="anexos" multiple><p class="hint">Até 8 MB por arquivo. Ficam criptografados.</p></div>
+          </div></details>
+      </div></section>
+    <div class="formbar"><span class="total">Total estimado<b class="num" id="total">R$ 0,00</b></span>
+      <span style="display:flex;gap:10px">${s ? `<a class="btn" href="#/s/${s.id}">Cancelar</a>` : ''}<button class="btn pri">${s ? 'Salvar alterações' : 'Enviar ao comprador'}</button></span></div>
+  </form>`;
+}
+
+PAGINAS.nova = (_, q) => {
+  const base = q.de ? Dados.sol(q.de) : null;
+  aoRenderizar(prepararForm);
+  return paginaForm(null, base && R.podeVer(App.usuario, base) ? base : null);
+};
+PAGINAS.editar = ([sid]) => {
+  const s = Dados.sol(sid);
+  if (!s || !R.podeEditar(App.usuario, s)) return '<div class="card empty"><h2>Não dá para editar esta solicitação</h2></div>';
+  aoRenderizar(prepararForm);
+  return paginaForm(s);
+};
+
+function prepararForm() {
+  const form = document.getElementById('form-sol');
+  if (!form) return;
+  const renumerar = () => form.querySelectorAll('[data-item]').forEach((el, i, todos) => {
+    el.querySelector('[data-num]').textContent = todos.length > 1 ? `Item ${i + 1}` : 'Item';
+    const rm = el.querySelector('[data-click="remover-item"]');
+    if (rm) rm.hidden = todos.length === 1;
+  });
+  const totais = () => {
+    let total = 0;
+    form.querySelectorAll('[data-item]').forEach((el) => {
+      const q = lerNum(el.querySelector('[data-qtd]').value);
+      const sem = el.querySelector('[data-sem-preco]');
+      const pr = el.querySelector('[data-preco]');
+      pr.disabled = sem.checked || pr.readOnly;
+      const p = sem.checked ? null : lerNum(pr.value);
+      const t = q > 0 && p > 0 ? q * p : null;
+      el.querySelector('[data-itot]').textContent = t ? moeda(t) : '—';
+      total += t || 0;
+    });
+    document.getElementById('total').textContent = moeda(total);
+  };
+  const dica = () => {
+    const pr = form.querySelector('input[name=prio]:checked');
+    const d = form.precisa.value;
+    const h = document.getElementById('hint-prazo');
+    document.getElementById('req-impactos').hidden = pr?.value !== 'ALTA';
+    document.getElementById('hint-capex').hidden = form.querySelector('input[name=cat]:checked')?.value !== 'CAPEX';
+    if (!pr || !d) { h.textContent = ''; return; }
+    const dd = R.dias(R.hoje(), d);
+    const tip = +pr.dataset.prazo;
+    h.textContent = dd < tip ? `Atenção: compras de prioridade ${pr.parentElement.textContent.replace(/~.*/, '').trim()} levam em média ${tip} dias. Faltam ${dd}.` : `Faltam ${dd} dias. Prazo típico: ${tip}.`;
+    h.style.color = dd < tip ? 'var(--orange)' : '';
+  };
+  form.addEventListener('input', (e) => { App.sujo = true; if (e.target.matches('[data-qtd],[data-preco]')) totais(); });
+  form.addEventListener('change', (e) => {
+    App.sujo = true;
+    if (e.target.matches('[data-un]')) {
+      const emb = e.target.selectedOptions[0]?.dataset.emb === '1';
+      const campo = e.target.closest('.unrow').querySelector('[data-emb-campo]');
+      campo.hidden = !emb;
+    }
+    if (e.target.matches('[data-sem-preco]')) totais();
+    dica();
+  });
+  form._renumerar = renumerar;
+  form._totais = totais;
+  renumerar();
+  totais();
+  dica();
+}
+
+// ------------------------------------------------------------------ detalhe
+PAGINAS.s = ([sid]) => {
+  const s = Dados.sol(sid);
+  if (!s) return '<div class="card empty"><h2>Solicitação não encontrada</h2><p>Ela pode ter sido apagada ou o link está errado.</p></div>';
+  if (!R.podeVer(App.usuario, s)) return '<div class="card empty"><h2>Sem acesso</h2><p>Você só vê as suas solicitações.</p></div>';
+  const u = App.usuario;
+  const st = R.status(s);
+  const pz = R.prazo(s);
+  const dono = s.por === u.id;
+  const sup = comprador();
+  const aberta = R.aberta(s);
+  const e = R.etapaItem(s);
+  const c = cad();
+  const mont = Dados.montagens().find((m) => m.itens.includes(s.id));
+
+  // próximo passo do comprador
+  let nx = { k: null, txt: '' };
+  const outras = [];
+  if (sup) {
+    if (!aberta) nx.txt = `Compra ${st === 'entregue' ? 'concluída.' : 'cancelada.'}`;
+    else if (R.precisaJustificar(s)) nx = { k: 'atraso', txt: `${pz.texto}. Registre o motivo: ele aparece para o solicitante e alimenta o painel.` };
+    else if (s.pend) nx = { k: 'aguardando', txt: 'Devolvida. Esperando o solicitante ajustar:' };
+    else if (s.retornou_em) nx = { k: 'revisada', txt: `Voltou do ajuste. Confira as mudanças no histórico${e === 'rc' ? '; como já está na RC, corrija a linha no SAP.' : '.'}` };
+    else if (R.problema(s)) nx = { k: 'previsao', txt: 'O solicitante relatou problema na entrega. Combine com Suprimentos e atualize a previsão.' };
+    else if (e === 'pendente') nx = { k: 'montar', txt: 'Junte esta linha a uma RC com outras do mesmo destino.' };
+    else if (e === 'rc') nx = { k: 'oc', txt: 'RC com Suprimentos. Quando o pedido sair, lance o número aqui.' };
+    else if (e === 'oc') nx = { k: 'previsao', txt: 'Pedido emitido. Mantenha a previsão de entrega em dia; o solicitante confirma quando chegar.' };
+    if (aberta) {
+      if (!s.pend) outras.push(['devolver', 'Devolver para ajuste']);
+      if (s.resp !== u.id) outras.push(['assumir', 'Assumir']);
+      outras.push(['encaminhar', 'Encaminhar para outro comprador']);
+      if ((e === 'pendente' || e === 'rc') && !s.pend) outras.push(['rc', 'Lançar RC direto (só esta)']);
+      if ((e === 'rc' || e === 'oc') && nx.k !== 'oc') outras.push(['oc', 'Lançar pedido do Suprimentos']);
+      if (e === 'oc' && nx.k !== 'previsao') outras.push(['previsao', 'Atualizar previsão de entrega']);
+    }
+    if ((['atrasada', 'entregue_atrasada'].includes(pz.situacao) || s.atraso_motivo) && nx.k !== 'atraso') outras.push(['atraso', 'Justificar atraso']);
+    if (s.cat === 'CAPEX') outras.push(['imob', `Imobilizado / OI${s.imob ? '' : ' · pendente'}`]);
+    if (R.podeReceber(u, s)) outras.push(['receber', 'Registrar recebimento']);
+    if (aberta) outras.push(['cancelar', 'Cancelar']);
+  }
+  const H = (k) => `<input type="hidden" name="sid" value="${s.id}">`;
+  const compradores = c.usuarios.filter((x) => x.ativo && R.comprador(x));
+  const formReceber = () => `<form data-acao="receber" class="stack-sm">${H()}
+    <fieldset><legend class="f" style="padding:0">${esc(s.titulo)} <span class="muted small">· ${esc(qtdTexto(s))}</span></legend>
+      ${Object.entries(R.RECEB).map(([k, n]) => `<label class="check"><input type="radio" name="rec" value="${k}" ${k === (s.rec || 'total') ? 'checked' : ''}> ${n}</label>`).join('')}
+      <label class="check"><input type="radio" name="rec" value=""> Ainda não chegou</label>
+      <textarea name="obs" rows="2" placeholder="Se veio faltando ou com problema, descreva" aria-label="Observação" style="margin-top:6px">${esc(s.rec_obs)}</textarea></fieldset>
+    <div><label class="f" for="data_rec">Chegou em</label><input type="date" id="data_rec" name="data" value="${R.hoje()}" max="${R.hoje()}"></div>
+    <button class="btn pri full">Registrar recebimento</button></form>`;
+  const acao = (k, principal = false) => {
+    const pri = principal ? 'pri full' : '';
+    switch (k) {
+      case 'assumir': return `<form data-acao="assumir">${H()}<button class="btn ${pri}">Assumir esta solicitação</button></form>`;
+      case 'encaminhar': return `<form data-acao="encaminhar" class="stack-sm">${H()}<select name="resp" aria-label="Comprador">${opcoes(compradores, s.resp, (x) => x.id, (x) => x.nome)}</select><button class="btn sm">Encaminhar</button></form>`;
+      case 'devolver': return `<form data-acao="devolver" class="stack-sm">${H()}<textarea name="texto" rows="3" placeholder="O que falta ou precisa mudar. Ex.: informe o tamanho, envie foto do modelo" aria-label="O que ajustar"></textarea>${e === 'rc' ? `<p class="hint">A linha já está na RC ${esc(s.rc)}. Depois do ajuste, corrija a linha no SAP.</p>` : ''}<button class="btn ${principal ? 'pri full' : 'warn'}">Devolver ao solicitante</button></form>`;
+      case 'aguardando': return `<div class="banner wait" style="padding:14px 16px;margin-bottom:14px"><div style="white-space:pre-wrap">${esc(s.pend)}</div><div class="tiny muted" style="margin-top:6px">Devolvida em ${dataHora(s.pend_em)}</div></div><form data-acao="encerrar-pend">${H()}<button class="btn sm">Resolvido por outro canal</button></form>`;
+      case 'revisada': return `<form data-acao="revisada">${H()}<button class="btn pri full">Conferido</button></form>`;
+      case 'montar': {
+        if (mont) return `<p>Já está na <a href="#/montagem/${mont.id}">RC em montagem #${esc(mont.id.slice(-4))}</a>.</p>`;
+        const ms = Dados.montagens();
+        const igual = ms.find((m) => m.centro === s.centro && m.cat === s.cat);
+        return `<form data-acao="juntar" class="stack-sm"><input type="hidden" name="itens" value="${s.id}">
+          ${ms.length ? `<select name="montagem" aria-label="Qual RC em montagem">${ms.map((m) => `<option value="${m.id}" ${igual === m ? 'selected' : ''}>RC em montagem · ${esc(m.centro || 'vários')} (${m.itens.length} linhas)</option>`).join('')}<option value="" ${igual ? '' : 'selected'}>Nova RC em montagem</option></select>` : ''}
+          <button class="btn ${pri}">Juntar numa RC</button></form>`;
+      }
+      case 'rc': return `<form data-acao="rc-direto" class="stack-sm">${H()}<div class="grid2"><div><label class="f">Nº da RC</label><input type="text" inputmode="numeric" name="numero" value="${esc(s.rc)}" placeholder="10489446" autocomplete="off"></div><div><label class="f">Criada em</label><input type="date" name="data" value="${s.data_rc || R.hoje()}" max="${R.hoje()}"></div></div><button class="btn ${pri}">Salvar RC</button><p class="hint">Para juntar com pedidos de outras pessoas, use “Juntar numa RC”.</p></form>`;
+      case 'oc': return `<form data-acao="oc" class="stack-sm">${H()}<div class="grid2"><div><label class="f">Nº do pedido (OC)</label><input type="text" inputmode="numeric" name="numero" value="${esc(s.oc)}" placeholder="4500850346" autocomplete="off"></div><div><label class="f">Emitido em</label><input type="date" name="data" value="${s.data_oc || R.hoje()}" max="${R.hoje()}"></div></div><div><label class="f">Fornecedor</label><input type="text" name="forn" value="${esc(s.forn)}"></div><div><label class="f">Previsão de entrega</label><input type="date" name="prev" value="${esc(s.prev)}"></div><button class="btn ${pri}">Salvar pedido</button></form>`;
+      case 'previsao': return `<form data-acao="previsao" class="stack-sm">${H()}<div><label class="f">Nova previsão de entrega</label><input type="date" name="prev" value="${esc(s.prev)}"></div><button class="btn ${pri}">Salvar previsão</button></form>`;
+      case 'atraso': return `<form data-acao="atraso" class="stack-sm">${H()}<select name="motivo" aria-label="Motivo do atraso"><option value="">Escolha o motivo</option>${opcoes(c.motivos.filter((m) => m.ativo !== false), s.atraso_motivo, (m) => m.nome, (m) => m.nome)}</select><textarea name="texto" rows="2" placeholder="Detalhes (opcional)" aria-label="Detalhes">${esc(s.atraso_txt)}</textarea><button class="btn ${pri}">Salvar justificativa</button></form>`;
+      case 'imob': return `<form data-acao="imob" class="stack-sm">${H()}<input type="text" name="numero" value="${esc(s.imob)}" placeholder="Nº do imobilizado ou ordem de investimento" aria-label="Número do imobilizado"><button class="btn">Salvar</button></form>`;
+      case 'receber': return formReceber();
+      case 'cancelar': return `<form data-acao="cancelar" class="stack-sm" data-confirm="Cancelar esta solicitação? Isso fica registrado no histórico.">${H()}<textarea name="motivo" rows="2" placeholder="Motivo do cancelamento" aria-label="Motivo do cancelamento"></textarea><button class="btn warn">Cancelar solicitação</button></form>`;
+      default: return '';
+    }
+  };
+
+  let banner = '';
+  if (R.problema(s)) banner = `<div class="banner late"><b>${esc(s.titulo)}: ${R.RECEB[s.rec].toLowerCase()}</b>${esc(s.rec_obs)}</div>`;
+  else if (s.pend && aberta && sup) banner = `<div class="banner wait"><b>Devolvida ao solicitante para ajuste</b><div style="white-space:pre-wrap">${esc(s.pend)}</div></div>`;
+  else if (pz.situacao === 'atrasada' && s.atraso_motivo) banner = `<div class="banner late"><b>${pz.texto}</b>Motivo: ${esc(s.atraso_motivo)}${s.atraso_txt ? `. ${esc(s.atraso_txt)}` : ''}</div>`;
+
+  const docs = (s.anexos || []);
+  const slaRc = sup ? R.rcNoSla(c, s) : null;
+  const nMin = R.param(c, 'nota_minima_sem_comentario');
+
+  let lado;
+  if (sup) {
+    lado = `<section class="card pad next"><h2>Próximo passo</h2><p>${esc(nx.txt || 'Nada pendente agora.')}</p>${nx.k ? acao(nx.k, true) : ''}
+      ${outras.length ? `<details class="more" style="margin-top:20px"><summary>Outras ações</summary>${outras.map(([k, n]) => `<details class="act"><summary>${n}</summary><div class="body">${acao(k)}</div></details>`).join('')}</details>` : ''}
+      ${R.podeEditar(u, s) ? `<div style="margin-top:16px;padding-top:16px;border-top:1px solid var(--line)"><a class="link" href="#/editar/${s.id}">Editar solicitação</a></div>` : ''}</section>`;
+  } else {
+    let miolo;
+    if (s.pend && aberta && R.podeResponder(u, s)) {
+      miolo = `<h2>Devolvida para ajuste</h2><div class="banner wait" style="padding:14px 16px;margin:10px 0 16px;white-space:pre-wrap">${esc(s.pend)}</div>
+        <p class="small">1. <a href="#/editar/${s.id}"><b>Corrija a solicitação</b></a> (item, quantidade, descrição…).<br>2. Diga o que mudou e reenvie.</p>
+        <form data-acao="reenviar" class="stack-sm">${H()}<textarea name="texto" rows="3" placeholder="O que você ajustou" aria-label="O que você ajustou"></textarea><input type="file" name="arquivos" multiple aria-label="Anexar arquivos"><button class="btn pri full">Reenviar ao comprador</button></form>`;
+    } else if (R.podeReceber(u, s)) {
+      miolo = `<h2>Chegou?</h2><p>Confirme quando o material estiver com você.</p>${formReceber()}`;
+    } else if (dono && R.podeAvaliar(u, s)) {
+      miolo = `<h2>Como foi o atendimento?</h2><p>Sua nota ajuda o time de compras a melhorar.</p>
+        <form data-acao="avaliar" class="stack-sm">${H()}<div class="stars" role="radiogroup" aria-label="Nota de 1 a 5">${[5, 4, 3, 2, 1].map((n) => `<input type="radio" id="nota${n}" name="nota" value="${n}"><label for="nota${n}" title="${n}">★</label>`).join('')}</div>
+        <textarea name="comentario" rows="2" placeholder="Comentário (obrigatório abaixo de ${nMin} estrelas)" aria-label="Comentário"></textarea><button class="btn pri full">Enviar avaliação</button></form>`;
+    } else {
+      miolo = `<h2>O que acontece agora</h2><p style="margin-bottom:0">${esc(R.proximoPasso(s, s.resp ? nomeDe(s.resp) : null))}</p>`;
+    }
+    lado = `<section class="card pad next">${miolo}<div style="display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:20px;padding-top:16px;border-top:1px solid var(--line)">
+      ${R.podeEditar(u, s) ? `<a class="link" href="#/editar/${s.id}">Editar</a>` : ''}<a class="link" href="${link('/nova', { de: s.id })}">Repetir compra</a>
+      ${R.podeCancelar(u, s) ? '<button type="button" class="link warn" data-open="dlg-cancelar">Cancelar</button>' : ''}</div></section>
+      <dialog id="dlg-cancelar"><form data-acao="cancelar" class="stack-sm">${H()}<h2>Cancelar solicitação</h2><textarea name="motivo" rows="3" placeholder="Por que não precisa mais?" aria-label="Motivo"></textarea>
+        <div class="acts"><button type="button" class="btn" data-close>Voltar</button><button class="btn warn">Cancelar solicitação</button></div></form></dialog>`;
+  }
+
+  const trk = [R.NOME[st] && `<span class="e">${{ pendente: 'Sem RC', rc: 'RC criada', oc: 'Pedido emitido', recebido: 'Entregue', cancelado: 'Cancelado' }[e]}</span>`,
+    s.rc && `<span class="num">RC ${esc(s.rc)}${s.item_rc ? ` · item ${s.item_rc}` : ''}</span>`, s.oc && `<span class="num">Pedido ${esc(s.oc)}</span>`,
+    s.forn && `<span>${esc(s.forn)}</span>`, s.prev && e === 'oc' && `<span>Previsão ${dataCurta(s.prev)}</span>`,
+    s.rec && `<span>${R.RECEB[s.rec]}${s.data_rec ? ` em ${dataCurta(s.data_rec)}` : ''}</span>`,
+    s.cancelada && s.motivo_canc && `<span>${esc(s.motivo_canc)}</span>`].filter(Boolean).join('');
+
+  return `<a class="back" href="${sup ? '#/compras' : '#/minhas'}">← ${sup ? 'Compras' : 'Minhas solicitações'}</a>
+  <div class="head" style="margin-bottom:24px"><div><h1>${esc(s.titulo)}</h1>
+    <p class="sub"><b>${esc(nomeDe(s.por))}</b> · ${esc(s.dep)}${s.centro !== s.dep ? ` · ${esc(s.centro)}` : ''} · precisa até <b>${dataCurta(s.precisa)}</b></p>
+    <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:12px">${chipStatus(s)} ${chipPrazo(s)} ${alta(s)}${s.origem === 'sharepoint' ? ' <span class="tag t-mont" style="margin:0">SharePoint</span>' : ''}</div></div></div>
+  <div class="det"><div class="col">
+    <section class="card pad">${track(s, { big: true })}</section>
+    ${banner}
+    <section class="card pad"><h2 style="margin-bottom:16px">Item</h2><ul class="items"><li class="${s.cancelada ? 'cancel' : ''}">
+      <div><div class="nome">${esc(s.titulo)}</div>
+        <div class="spec">${esc(qtdTexto(s))}${s.marca ? ` · ${esc(s.marca)}` : ''}${s.sap ? ` · SAP ${esc(s.sap)}` : ''}${s.link ? ` · <a href="${esc(s.link)}" target="_blank" rel="noopener noreferrer">referência</a>` : ''}</div>
+        ${s.desc ? `<div class="spec">${esc(s.desc)}</div>` : ''}</div>
+      <div class="val">${s.preco != null ? `<b>${moeda(R.valor(s))}</b><span class="tiny muted num">${moeda(s.preco)} / ${esc(s.un)}</span>` : '<span class="tiny muted">Sem preço</span>'}</div>
+      <div class="trk">${trk}</div></li></ul></section>
+    <section class="card pad"><h2 style="margin-bottom:20px">Sobre a solicitação</h2><dl class="kv">
+      <dt>Por que comprar</dt><dd>${esc(s.just)}</dd>
+      ${s.impactos ? `<dt>Se atrasar</dt><dd>${esc(s.impactos)}</dd>` : ''}${s.obs ? `<dt>Observações</dt><dd>${esc(s.obs)}</dd>` : ''}
+      <dt>Centro</dt><dd>${esc(rotuloCentro(s.centro))} · ${esc(s.cat)}</dd>
+      <dt>Responsável</dt><dd>${s.resp ? esc(nomeDe(s.resp)) : 'Ninguém assumiu ainda'}</dd>
+      ${sup && slaRc != null ? `<dt>Prazo da RC</dt><dd>${slaRc ? `<span class="pz pz-no_prazo">Criada em até ${R.param(c, 'sla_rc_dias')} dias</span>` : `<span class="pz pz-atrasada">Passou de ${R.param(c, 'sla_rc_dias')} dias</span>`}</dd>` : ''}
+      ${s.cat === 'CAPEX' ? `<dt>Imobilizado / OI</dt><dd>${esc(s.imob || 'Pendente')}</dd>` : ''}
+      ${s.atraso_motivo ? `<dt>Motivo do atraso</dt><dd>${esc(s.atraso_motivo)}${s.atraso_txt ? `<div class="small muted">${esc(s.atraso_txt)}</div>` : ''}</dd>` : ''}
+      ${s.nota ? `<dt>Avaliação</dt><dd>${'★'.repeat(s.nota)}<span class="muted">${'★'.repeat(5 - s.nota)}</span>${s.nota_txt ? `<div class="small">“${esc(s.nota_txt)}”</div>` : ''}</dd>` : ''}
+      ${docs.length ? `<dt>Anexos</dt><dd><ul class="files">${docs.map((a) => `<li><button class="link" data-click="baixar" data-caminho="${esc(a.caminho)}" data-nome="${esc(a.nome)}">${esc(a.nome)}</button><span class="tiny muted">${a.tipo === 'foto' ? 'foto · ' : ''}${Math.max(1, Math.round(a.tam / 1024))} KB</span></li>`).join('')}</ul></dd>` : ''}
+    </dl><p class="tiny muted" style="margin-top:18px">${esc(s.cod)}${s.origem === 'sharepoint' ? ' · importada do SharePoint' : ''}</p></section>
+    <section class="card pad" id="historico"><h2 style="margin-bottom:8px">Conversa e histórico</h2>
+      <form data-acao="comentar" class="stack-sm" style="margin:12px 0 8px">${H()}<textarea name="texto" rows="2" placeholder="Escreva para ${sup && !dono ? 'o solicitante' : 'o comprador'}" aria-label="Comentário"></textarea>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:space-between;align-items:center"><input type="file" name="arquivo" aria-label="Anexar arquivo"><button class="btn">Comentar</button></div></form>
+      <ul class="timeline">${[...(s.hist || [])].reverse().map((h) => `<li class="${h.tipo}"><span class="av ${h.por ? '' : 'sys'}">${h.por ? esc(iniciais(nomeDe(h.por))) : '·'}</span><div>
+        <div class="who"><b>${h.por ? esc(nomeDe(h.por)) : 'Sistema'}</b> · ${dataHora(h.em)}${h.tipo === 'pendencia' ? ' · devolveu para ajuste' : h.tipo === 'resposta' ? ' · ajustou e reenviou' : ''}</div>
+        <div class="txt">${esc(h.txt)}</div></div></li>`).join('')}</ul></section>
+  </div><aside class="rail">${lado}</aside></div>`;
+};
+
+// ------------------------------------------------------------------ compras (comprador)
+const ABAS = {
+  montar: ['Montar RC', 'Todas as linhas sem RC, da mais urgente para a menos. Junte as do mesmo destino numa RC só.'],
+  suprimentos: ['Com Suprimentos', 'RCs criadas, esperando o pedido do Suprimentos. Quando sair, lance o número do pedido.'],
+  entrega: ['Entrega', 'Pedidos emitidos. Mantenha a previsão em dia; o solicitante confirma quando chegar.'],
+  devolvidas: ['Devolvidas', 'Com o solicitante para ajuste.'],
+};
+const FOCOS = { atrasadas: 'Atrasadas', justificar: 'Atraso sem justificativa', problemas: 'Problema na entrega' };
+const noFoco = (s, f) => (f === 'atrasadas' ? R.prazo(s).situacao === 'atrasada' : f === 'justificar' ? R.precisaJustificar(s) : f === 'problemas' ? R.problema(s) : true);
+function filtrar(lista, q) {
+  const b = (q.q || '').trim().toLowerCase();
+  return lista.filter((s) => (!q.dep || s.dep === q.dep) && (!q.centro || s.centro === q.centro) && (!b || textoBusca(s).includes(b))
+    && (!q.origem || (s.origem || 'app') === q.origem));
+}
+const sapLinha = (s, item) => [item, s.titulo.slice(0, 40), numero(s.qtd), s.un, s.centro, R.dia(s.precisa).split('-').reverse().join('.'),
+  s.sap || '', s.emb ? `Embalagem com ${s.emb}` : '', nomeDe(s.por), s.cod].filter((x) => x !== undefined).join('\t');
+const SAP_CAB = ['Texto breve', 'Quantidade', 'UM', 'Centro', 'Data de remessa', 'Material', 'Observação', 'Requisitante', 'Solicitação'];
+
+function itemCel(s) {
+  const m = Dados.montagens().find((x) => x.itens.includes(s.id));
+  return `<a class="nm" href="#/s/${s.id}">${esc(s.titulo)}</a>
+    <div class="spec"><b>${esc(qtdTexto(s))}</b>${s.marca ? ` · ${esc(s.marca)}` : ''}${s.sap ? ` · SAP ${esc(s.sap)}` : ''}${s.cat === 'CAPEX' ? ' · <span class="capex">CAPEX</span>' : ''}</div>
+    ${s.retornou_em ? '<span class="tag t-volta">Voltou do ajuste</span>' : ''}${m ? `<a class="tag t-mont" href="#/montagem/${m.id}">Na RC em montagem</a>` : ''}`;
+}
+const quem = (s, comDestino = false) => `<b>${esc(nomeDe(s.por))}</b><div class="tiny muted">${esc(s.dep)}${comDestino && s.centro !== s.dep ? ` · ${esc(s.centro)}` : ''}</div>`;
+
+function sugestoes(lista, montagens, pz) {
+  const g = new Map();
+  const nas = new Set(montagens.flatMap((m) => m.itens));
+  for (const s of lista) if (!nas.has(s.id)) { const k = `${s.centro}|${s.cat}`; g.set(k, [...(g.get(k) || []), s]); }
+  const ord = R.ordemUrgencia(pz);
+  const out = [];
+  for (const [k, ls] of g) {
+    const [centro, cat] = k.split('|');
+    const m = montagens.find((x) => x.centro === centro && x.cat === cat);
+    if (ls.length < 2 && !m) continue;
+    ls.sort(ord);
+    out.push({ centro, cat, linhas: ls, pessoas: new Set(ls.map((s) => s.por)).size, urg: R.urgencia(ls[0], pz), montagem: m });
+  }
+  return out.sort((a, b) => ord(a.linhas[0], b.linhas[0]));
+}
+
+PAGINAS.compras = (_, q) => {
+  if (!comprador()) return PAGINAS.minhas([], {});
+  const pz = prazosAtuais();
+  const ord = R.ordemUrgencia(pz);
+  let abertas = filtrar(Dados.todas().filter(R.aberta), q);
+  const foco = FOCOS[q.foco] ? q.foco : null;
+  const alertas = Object.entries(FOCOS).map(([k, n]) => [k, n, abertas.filter((s) => noFoco(s, k)).length]);
+  abertas = abertas.filter((s) => noFoco(s, foco));
+  const L = { montar: [], suprimentos: [], entrega: [], devolvidas: [] };
+  for (const s of abertas) {
+    if (s.pend) { L.devolvidas.push(s); continue; }
+    const e = R.etapaItem(s);
+    if (e === 'pendente') L.montar.push(s); else if (e === 'rc') L.suprimentos.push(s); else if (e === 'oc') L.entrega.push(s);
+  }
+  const aba = ABAS[q.aba] ? q.aba : 'montar';
+  const filtros = { q: q.q, centro: q.centro, dep: q.dep };
+  const c = cad();
+  const ms = Dados.montagens();
+  const centrosUsados = [...new Set(Dados.todas().filter(R.aberta).map((s) => s.centro))].sort();
+
+  let corpo = '';
+  if (aba === 'montar') {
+    const lista = L.montar.sort(ord);
+    const sg = sugestoes(lista, ms, pz);
+    const sugLi = (x, destaque) => `<li><form data-acao="juntar">${x.linhas.map((s) => `<input type="hidden" name="itens" value="${s.id}">`).join('')}
+      ${x.montagem ? `<input type="hidden" name="montagem" value="${x.montagem.id}">` : ''}
+      <div class="sg-d"><b>${esc(x.centro)}</b>${centroDe(x.centro)?.descricao ? ` <span class="muted small">${esc(centroDe(x.centro).descricao)}</span>` : ''} <span class="cat">${esc(x.cat)}</span></div>
+      <div class="sg-n"><b>${x.linhas.length}</b> ${x.linhas.length === 1 ? 'linha' : 'linhas'} · ${plural(x.pessoas, 'pessoa', 'pessoas')}</div>
+      <div class="sg-u"><span class="urg u-${x.urg.nivel}">${x.urg.texto}</span></div>
+      <button class="btn sm ${destaque ? 'pri' : ''}">${x.montagem ? 'Juntar à em montagem' : 'Juntar numa RC'}</button></form></li>`;
+    corpo += ms.length ? `<div class="bundles" style="margin-bottom:20px">${ms.map((m) => {
+      const ss = m.itens.map(Dados.sol).filter(Boolean);
+      const np = new Set(ss.map((s) => s.por)).size;
+      return `<a class="card bundle draft" href="#/montagem/${m.id}"><span class="kicker">RC em montagem</span><b>${esc(m.centro || 'Destinos variados')}${m.cat ? ` · ${esc(m.cat)}` : ''}</b>
+        <span class="muted small">${plural(ss.length, 'linha', 'linhas')} de ${plural(np, 'pessoa', 'pessoas')} · por ${esc(nomeDe(m.por))}</span><span class="go">Abrir e criar a RC →</span></a>`;
+    }).join('')}</div>` : '';
+    if (sg.length) {
+      corpo += `<section class="card sugs"><header><span class="kicker">Sugestões de RC</span><span class="tiny muted">Linhas soltas do mesmo destino e categoria. A mais urgente primeiro.</span></header>
+        <ul>${sg.slice(0, 4).map((x, i) => sugLi(x, i === 0)).join('')}</ul>
+        ${sg.length > 4 ? `<details><summary>Mais ${sg.length - 4} sugestões</summary><ul>${sg.slice(4).map((x) => sugLi(x, false)).join('')}</ul></details>` : ''}</section>`;
+    }
+    if (lista.length) {
+      corpo += `<form data-acao="juntar" id="lote" class="sect" style="margin-top:36px">
+        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-bottom:12px;flex-wrap:wrap">
+          <h2>Todas as linhas sem RC <span class="muted" style="font-weight:500">· ${lista.length}</span></h2>
+          <span class="tiny muted">Mais urgente primeiro: atrasadas, depois as com menos folga para o prazo típico de compra.</span></div>
+        <div class="card scroll"><table class="lote total"><thead><tr><th class="ck"><input type="checkbox" data-todos="all" aria-label="Selecionar todas"></th><th>Urgência</th><th>Item</th><th>Quem pediu</th><th>Destino</th><th class="n">Precisa até</th></tr></thead><tbody>
+        ${lista.map((s) => { const u = R.urgencia(s, pz); const d = R.dias(s.criado, R.hoje()); return `<tr data-g="all" data-destino="${esc(s.centro)}" data-sap="${esc(sapLinha(s))}">
+          <td class="ck"><input type="checkbox" name="itens" value="${s.id}" aria-label="Selecionar ${esc(s.titulo)}"></td>
+          <td>${chipUrg(u)}<div class="tiny muted" style="margin-top:4px">${R.PRIO[s.prio]}</div></td>
+          <td>${itemCel(s)}</td>
+          <td class="who"><b>${esc(nomeDe(s.por))}</b><div class="tiny muted">${esc(s.dep)} · ${d === 0 ? 'pediu hoje' : d === 1 ? 'ontem' : `há ${d} d`}</div></td>
+          <td class="dest" title="${esc(rotuloCentro(s.centro))}"><b>${esc(s.centro)}</b><div class="tiny muted">${esc(s.cat)}</div></td>
+          <td class="quando n"><b class="num">${dataCurta(s.precisa)}</b><div class="tiny">${u.texto}</div></td></tr>`; }).join('')}
+        </tbody></table></div>
+        <div class="lotebar" id="lotebar" hidden><span><b data-n>0 linhas</b> <span class="aviso" data-aviso hidden>· destinos diferentes</span></span>
+          <span class="acts"><button type="button" class="btn" data-click="copiar-sap">Copiar para o SAP</button>
+          ${ms.length ? `<select name="montagem" aria-label="Juntar a qual RC em montagem" class="sel"><option value="">Nova RC em montagem</option>${ms.map((m) => `<option value="${m.id}">Juntar à de ${esc(m.centro || 'vários')} (${m.itens.length})</option>`).join('')}</select>` : ''}
+          <button class="btn pri">Juntar numa RC</button></span></div></form>`;
+    } else corpo += `<div class="card empty sect"><h2>Nenhuma linha sem RC</h2><p>${Object.values(filtros).some(Boolean) || foco ? 'Nada com esse filtro.' : 'Tudo já está em alguma RC.'}</p></div>`;
+  } else if (aba === 'devolvidas') {
+    const ls = L.devolvidas.sort((a, b) => (a.pend_em || a.criado).localeCompare(b.pend_em || b.criado));
+    corpo = ls.length ? `<div class="card"><ul class="plist">${ls.map((s) => { const u = R.urgencia(s, pz); return `<li><div><a class="nm" href="#/s/${s.id}">${esc(s.titulo)}</a>
+      <div class="tiny muted"><b>${esc(nomeDe(s.por))}</b> · ${esc(s.centro)} · devolvida em ${dataCurta(s.pend_em)}${s.rc ? ` · RC ${esc(s.rc)} item ${s.item_rc}` : ''}</div><div class="q">${esc(s.pend)}</div></div>
+      <div class="quando">${chipUrg(u)}<div class="tiny">${u.texto}</div></div></li>`; }).join('')}</ul></div>`
+      : '<div class="card empty"><h2>Nada devolvido</h2><p>Nenhuma solicitação esperando ajuste do solicitante.</p></div>';
+  } else {
+    const ls = L[aba];
+    const chave = aba === 'suprimentos' ? 'rc' : 'oc';
+    const g = new Map();
+    for (const s of ls) g.set(s[chave], [...(g.get(s[chave]) || []), s]);
+    const grupos = [...g.entries()].map(([k, linhas]) => ({ k, linhas: linhas.sort(ord) })).sort((a, b) => ord(a.linhas[0], b.linhas[0]));
+    if (!grupos.length) corpo = `<div class="card empty"><h2>Nada aqui</h2><p>Nenhuma linha nesta etapa${Object.values(filtros).some(Boolean) || foco ? ' com esse filtro' : ''}.</p></div>`;
+    else {
+      corpo = `<form id="lote" data-acao="${aba === 'suprimentos' ? 'oc' : 'previsao'}"><div class="col">${grupos.map((gr, gi) => {
+        const l0 = gr.linhas[0];
+        const sub = aba === 'suprimentos' ? [l0.data_rc && `criada em ${dataCurta(l0.data_rc)}`, [...new Set(gr.linhas.map((s) => s.centro))].join(', ')].filter(Boolean).join(' · ') : (l0.forn || '');
+        return `<section class="card grp"><header><label class="check"><input type="checkbox" data-todos="g${gi}" aria-label="Selecionar todas">
+          <span><b>${aba === 'suprimentos' ? 'RC' : 'Pedido'} ${esc(gr.k)}</b>${sub ? ` <span class="muted">· ${esc(sub)}</span>` : ''}</span></label><span class="tiny muted">${plural(gr.linhas.length, 'linha', 'linhas')}</span></header>
+          <div class="scroll"><table class="lote"><tbody>${gr.linhas.map((s) => { const u = R.urgencia(s, pz); return `<tr data-g="g${gi}" data-destino="${esc(s.centro)}">
+            <td class="ck"><input type="checkbox" name="itens" value="${s.id}" aria-label="Selecionar ${esc(s.titulo)}"></td><td>${itemCel(s)}</td><td class="who">${quem(s, true)}</td>
+            ${aba === 'suprimentos' ? `<td class="num tiny muted">item ${s.item_rc || '—'}</td>` : `<td class="tiny">${R.problema(s) ? `<span class="pz pz-atrasada">${R.RECEB[s.rec]}</span>` : s.prev ? `Previsão <b class="num">${dataCurta(s.prev)}</b>` : '<span class="muted">Sem previsão</span>'}</td>`}
+            <td class="quando n">${chipUrg(u)}<div class="tiny">Até <b class="num">${dataCurta(s.precisa)}</b></div></td></tr>`; }).join('')}</tbody></table></div></section>`;
+      }).join('')}</div>
+      <div class="lotebar" id="lotebar" hidden><span><b data-n>0 linhas</b> <span class="aviso" data-aviso hidden>· destinos diferentes</span></span>
+        <span class="acts"><button type="button" class="btn pri" data-open="dlg-lote">${aba === 'suprimentos' ? 'Lançar pedido do Suprimentos' : 'Atualizar previsão'}</button></span></div>
+      <dialog id="dlg-lote"><div class="stack-sm">${aba === 'suprimentos'
+        ? `<h2>Pedido do Suprimentos · <span data-n-curto>0</span> linhas</h2><p class="muted small">Lance o número do pedido (OC) que o Suprimentos emitiu para estas linhas.</p>
+          <div class="grid2"><div><label class="f">Nº do pedido (OC)</label><input type="text" inputmode="numeric" name="numero" placeholder="4500850346" autocomplete="off"></div>
+          <div><label class="f">Emitido em</label><input type="date" name="data" value="${R.hoje()}" max="${R.hoje()}"></div>
+          <div><label class="f">Fornecedor</label><input type="text" name="forn"></div><div><label class="f">Previsão de entrega</label><input type="date" name="prev"></div></div>
+          <div class="acts"><button type="button" class="btn" data-close>Voltar</button><button class="btn pri">Salvar pedido</button></div>`
+        : `<h2>Nova previsão · <span data-n-curto>0</span> linhas</h2><div><label class="f">Previsão de entrega</label><input type="date" name="prev"></div>
+          <div class="acts"><button type="button" class="btn" data-close>Voltar</button><button class="btn pri">Salvar previsão</button></div>`}</div></dialog></form>`;
+    }
+  }
+  aoRenderizar(prepararLote);
+  return `<div class="head"><div><h1>Compras</h1><p class="muted">${ABAS[aba][1]}</p></div>
+    <form class="filters" data-busca="compras" role="search"><input type="hidden" name="aba" value="${aba}">${foco ? `<input type="hidden" name="foco" value="${foco}">` : ''}
+      <input type="search" name="q" value="${esc(q.q || '')}" placeholder="Buscar item, pessoa, RC ou pedido" aria-label="Buscar">
+      <select name="centro" aria-label="Destino" data-auto><option value="">Todos os destinos</option>${opcoes(centrosUsados, q.centro)}</select>
+      <select name="dep" aria-label="Departamento" data-auto><option value="">Todos os departamentos</option>${opcoes(c.departamentos.map((d) => d.nome), q.dep)}</select></form></div>
+  <nav class="steps" aria-label="Etapas">${Object.entries(ABAS).map(([k, [n]]) => `<a href="${link('/compras', { aba: k, foco, ...filtros })}" class="${aba === k ? 'on' : ''} ${k === 'devolvidas' ? 'side' : ''}"><b>${L[k].length}</b><span>${n}</span></a>`).join('')}</nav>
+  ${alertas.some(([, , n]) => n) || foco ? `<div class="alerts" aria-label="Precisa de atenção"><span class="tiny muted">Atenção:</span>${alertas.filter(([k, , n]) => n || foco === k).map(([k, n, qt]) =>
+    `<a href="${link('/compras', { aba, foco: foco === k ? '' : k, ...filtros })}" class="${foco === k ? 'on' : ''} hot"><b>${qt}</b>${n}${foco === k ? ' ✕' : ''}</a>`).join('')}</div>` : ''}
+  ${corpo}`;
+};
+
+function prepararLote() {
+  const lote = document.getElementById('lote');
+  if (!lote) return;
+  const bar = document.getElementById('lotebar');
+  const marcados = () => [...lote.querySelectorAll('input[name=itens]:checked')];
+  const doGrupo = (g) => [...lote.querySelectorAll(`tr[data-g="${g}"] input[name=itens]`)];
+  const atualizar = () => {
+    const m = marcados();
+    if (bar) {
+      bar.hidden = m.length === 0;
+      bar.querySelector('[data-n]').textContent = m.length === 1 ? '1 linha selecionada' : `${m.length} linhas selecionadas`;
+      bar.querySelector('[data-aviso]').hidden = new Set(m.map((c) => c.closest('tr').dataset.destino)).size <= 1;
+    }
+    lote.querySelectorAll('[data-n-curto]').forEach((e) => { e.textContent = m.length; });
+    lote.querySelectorAll('[data-todos]').forEach((t) => {
+      const cs = doGrupo(t.dataset.todos);
+      t.checked = cs.length > 0 && cs.every((c) => c.checked);
+      t.indeterminate = !t.checked && cs.some((c) => c.checked);
+    });
+  };
+  lote.addEventListener('change', (e) => {
+    if (e.target.matches('[data-todos]')) doGrupo(e.target.dataset.todos).forEach((c) => { c.checked = e.target.checked; });
+    App.sujo = marcados().length > 0;
+    atualizar();
+  });
+  lote._marcados = marcados;
+  atualizar();
+}
+
+// ------------------------------------------------------------------ RC em montagem
+PAGINAS.montagem = ([mid]) => {
+  if (!comprador()) return PAGINAS.minhas([], {});
+  const m = Dados.montagens().find((x) => x.id === mid);
+  if (!m) return '<a class="back" href="#/compras">← Compras</a><div class="card empty"><h2>Esta RC em montagem não existe mais</h2><p>Ela pode ter virado RC ou sido desfeita.</p></div>';
+  const pz = prazosAtuais();
+  const ord = R.ordemUrgencia(pz);
+  const linhas = m.itens.map(Dados.sol).filter(Boolean).sort(ord);
+  const centros = [...new Set(linhas.map((s) => s.centro))].sort();
+  const cats = [...new Set(linhas.map((s) => s.cat))].sort();
+  const nas = new Set(Dados.montagens().flatMap((x) => x.itens));
+  const candidatas = Dados.todas().filter((s) => R.aberta(s) && R.livre(s) && !nas.has(s.id)
+    && (centros.length ? centros.includes(s.centro) : s.centro === m.centro) && (cats.length ? cats.includes(s.cat) : s.cat === m.cat)).sort(ord);
+  const titulos = new Set(linhas.map((s) => s.titulo.toLowerCase()));
+  const np = new Set(linhas.map((s) => s.por)).size;
+  return `<a class="back" href="#/compras">← Compras</a>
+  <div class="head"><div><span class="kicker">RC em montagem</span><h1>${esc(m.centro ? rotuloCentro(m.centro) : 'Destinos variados')}${m.cat ? ` · ${esc(m.cat)}` : ''}</h1>
+    <p class="sub"><b>${linhas.length}</b> ${linhas.length === 1 ? 'linha' : 'linhas'} de <b>${np}</b> ${np === 1 ? 'pessoa' : 'pessoas'} · montada por ${esc(nomeDe(m.por))} em ${dataCurta(m.criado)}</p>
+    ${centros.length > 1 || cats.length > 1 ? `<p class="warnline">Atenção: esta RC mistura ${centros.length > 1 ? `destinos (${centros.join(', ')})` : ''}${centros.length > 1 && cats.length > 1 ? ' e ' : ''}${cats.length > 1 ? 'OPEX e CAPEX' : ''}. Confira se o SAP aceita.</p>` : ''}</div></div>
+  <div class="det"><div class="col">
+    <section class="card" id="rcmont" data-sap-cab="${esc(['Item RC', ...SAP_CAB].join('\t'))}">
+      <div class="pad" style="padding-bottom:6px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><h2>Linhas da RC</h2><span class="tiny muted">Na ordem em que vão entrar na RC (mais urgente primeiro).</span></div>
+      ${linhas.length ? `<div class="scroll"><table class="lote total"><thead><tr><th class="n">Item</th><th>Material</th><th>Quem pediu</th><th>Destino</th><th class="n">Precisa até</th><th></th></tr></thead><tbody>
+      ${linhas.map((s, i) => { const u = R.urgencia(s, pz); return `<tr data-sap="${esc(sapLinha(s, (i + 1) * 10))}"><td class="n num muted">${(i + 1) * 10}</td>
+        <td><a class="nm" href="#/s/${s.id}">${esc(s.titulo)}</a><div class="spec"><b>${esc(qtdTexto(s))}</b>${s.marca ? ` · ${esc(s.marca)}` : ''}${s.sap ? ` · SAP ${esc(s.sap)}` : ''}</div>${s.desc ? `<div class="spec">${esc(s.desc.slice(0, 90))}</div>` : ''}</td>
+        <td class="who">${quem(s)}</td><td class="dest"><b>${esc(s.centro)}</b></td>
+        <td class="quando n"><b class="num">${dataCurta(s.precisa)}</b><div><span class="urg u-${u.nivel}">${u.texto}</span></div></td>
+        <td class="n"><button class="link warn tiny" data-click="tirar" data-mid="${m.id}" data-sid="${s.id}" title="Tirar desta RC (volta para a lista)">Tirar</button></td></tr>`; }).join('')}</tbody></table></div>`
+      : '<div class="empty"><p>Nenhuma linha. Adicione abaixo ou pela lista de Compras.</p></div>'}
+    </section>
+    ${candidatas.length ? `<section class="card"><form data-acao="juntar"><input type="hidden" name="montagem" value="${m.id}"><input type="hidden" name="ficar" value="1">
+      <div class="pad" style="padding-bottom:6px"><h2>Podem entrar nesta RC</h2><p class="muted small" style="margin-top:6px">Linhas soltas do mesmo destino e categoria, da mais urgente para a menos.</p></div>
+      <div class="scroll"><table class="lote total"><tbody>${candidatas.map((s) => { const u = R.urgencia(s, pz); return `<tr>
+        <td class="ck"><input type="checkbox" name="itens" value="${s.id}" aria-label="Adicionar ${esc(s.titulo)}"></td>
+        <td><a class="nm" href="#/s/${s.id}">${esc(s.titulo)}</a><div class="spec"><b>${esc(qtdTexto(s))}</b></div>${titulos.has(s.titulo.toLowerCase()) ? '<span class="tag t-mont">Mesmo item já está na RC: dá para somar</span>' : ''}</td>
+        <td class="who">${quem(s)}</td><td class="dest"><b>${esc(s.centro)}</b></td>
+        <td class="quando n"><b class="num">${dataCurta(s.precisa)}</b><div><span class="urg u-${u.nivel}">${u.texto}</span></div></td></tr>`; }).join('')}</tbody></table></div>
+      <div class="pad" style="padding-top:14px"><button class="btn">Adicionar marcadas</button></div></form></section>` : ''}
+  </div>
+  <aside class="rail"><section class="card pad next"><h2>Criar a RC</h2><p>1. Copie as linhas e cole no SAP (ME51N).<br>2. Salve a RC no SAP.<br>3. Informe o número aqui.</p>
+    ${linhas.length ? `<button type="button" class="btn full" data-click="copiar-de" data-alvo="#rcmont" style="margin-bottom:18px">Copiar ${linhas.length} linhas para o SAP</button>
+    <form data-acao="criar-rc" class="stack-sm"><input type="hidden" name="mid" value="${m.id}">
+      <div class="grid2"><div><label class="f" for="numero_rc">Nº da RC</label><input type="text" inputmode="numeric" id="numero_rc" name="numero" placeholder="10489446" autocomplete="off"></div>
+      <div><label class="f" for="data_rc">Criada em</label><input type="date" id="data_rc" name="data" value="${R.hoje()}" max="${R.hoje()}"></div></div>
+      <button class="btn pri full">Salvar RC com ${plural(linhas.length, 'linha', 'linhas')}</button><p class="hint">Cada pessoa vê o número da RC e o item dela no acompanhamento.</p></form>` : ''}
+    <div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--line)"><button class="link warn small" data-click="desfazer-montagem" data-mid="${m.id}">Desfazer montagem</button></div>
+  </section></aside></div>`;
+};
+
+// ------------------------------------------------------------------ histórico
+PAGINAS.historico = (_, q) => {
+  if (!comprador()) return PAGINAS.minhas([], {});
+  const lista = filtrar(Dados.todas().filter((s) => !R.aberta(s)), q)
+    .sort((a, b) => (b.data_rec || R.dia(b.criado)).localeCompare(a.data_rec || R.dia(a.criado)) || b.criado.localeCompare(a.criado));
+  const por = 100;
+  const paginas = Math.max(1, Math.ceil(lista.length / por));
+  const pagina = Math.min(Math.max(+q.pagina || 1, 1), paginas);
+  const filtros = { q: q.q, dep: q.dep, origem: q.origem };
+  const ver = lista.slice((pagina - 1) * por, pagina * por);
+  return `<div class="head"><div><h1>Histórico</h1><p class="muted">Solicitações entregues e canceladas. ${lista.length} no total.</p></div>
+    <button class="btn" data-click="exportar">Exportar para Excel</button></div>
+  <form class="filters" data-busca="historico" role="search" style="margin-bottom:24px">
+    <input type="search" name="q" value="${esc(q.q || '')}" placeholder="Buscar item, RC, pedido, fornecedor ou pessoa" aria-label="Buscar">
+    <select name="dep" aria-label="Departamento" data-auto><option value="">Todos os departamentos</option>${opcoes(cad().departamentos.map((d) => d.nome), q.dep)}</select>
+    <select name="origem" aria-label="Origem" data-auto><option value="">App e SharePoint</option>${opcoes([['app', 'Só do app'], ['sharepoint', 'Só do SharePoint']], q.origem, (x) => x[0], (x) => x[1])}</select>
+    <button class="btn">Buscar</button></form>
+  ${ver.length ? `<div class="card scroll"><table class="stack"><thead><tr><th>Solicitação</th><th>Solicitante</th><th>Resultado</th><th class="n">Nota</th></tr></thead><tbody>
+    ${ver.map((s) => `<tr class="link-row" data-href="#/s/${s.id}"><td class="blk" data-l="Solicitação"><a href="#/s/${s.id}" style="color:var(--ink);font-weight:600;text-decoration:none">${esc(s.titulo)}</a>
+      <div class="tiny muted">${esc(s.cod)} · aberta em ${dataCurta(s.criado)}${s.rc ? ` · RC ${esc(s.rc)}` : ''}${s.oc ? ` · pedido ${esc(s.oc)}` : ''}${s.origem === 'sharepoint' ? ' · <span class="tag t-mont" style="margin:0">SharePoint</span>' : ''}</div></td>
+      <td data-l="Solicitante">${esc(nomeDe(s.por))}<div class="tiny muted">${esc(s.dep)}</div></td><td data-l="Resultado">${chipPrazo(s)}</td>
+      <td data-l="Nota" class="n">${s.nota ? `★ ${s.nota}` : '—'}</td></tr>`).join('')}</tbody></table></div>
+    ${paginas > 1 ? `<nav class="pager" aria-label="Páginas">${pagina > 1 ? `<a class="btn sm" href="${link('/historico', { ...filtros, pagina: pagina - 1 })}">← Mais recentes</a>` : '<span></span>'}
+      <span class="muted small">Página ${pagina} de ${paginas}</span>${pagina < paginas ? `<a class="btn sm" href="${link('/historico', { ...filtros, pagina: pagina + 1 })}">Mais antigas →</a>` : '<span></span>'}</nav>` : ''}`
+    : '<div class="card empty"><h2>Nada encontrado</h2><p>Tente outro termo de busca.</p></div>'}`;
+};
+
+// ------------------------------------------------------------------ painel
+PAGINAS.painel = (_, q) => {
+  if (!comprador()) return PAGINAS.minhas([], {});
+  const c = cad();
+  const periodo = q.periodo || '12m';
+  const h = R.hoje();
+  const inicio = { '90d': R.somar(h, -90), '12m': R.somar(h, -365), ano: `${h.slice(0, 4)}-01-01`, tudo: null }[periodo] ?? R.somar(h, -365);
+  const lista = Dados.todas().filter((s) => (!q.dep || s.dep === q.dep) && (!inicio || R.dia(s.criado) >= inicio));
+  const abertas = lista.filter(R.aberta);
+  const atrasadas = abertas.filter((s) => R.prazo(s).situacao === 'atrasada');
+  const sla = lista.map((s) => R.rcNoSla(c, s)).filter((x) => x != null);
+  const ent = lista.map((s) => R.prazo(s).situacao).filter((x) => x === 'entregue_no_prazo' || x === 'entregue_atrasada');
+  const notas = lista.map((s) => s.nota).filter(Boolean);
+  const pct = (a, b) => (b ? `${Math.round((100 * a) / b)}%` : '—');
+  const et = R.medianas(lista);
+  const meses = {};
+  lista.forEach((s) => { const m = s.criado.slice(0, 7); meses[m] = (meses[m] || 0) + 1; });
+  const porMes = Object.entries(meses).sort().slice(-12);
+  const maxMes = Math.max(1, ...porMes.map(([, n]) => n));
+  const deps = {};
+  for (const s of lista) {
+    const d = (deps[s.dep] ||= { qtd: 0, atrasadas: 0, ok: 0, n: 0 });
+    d.qtd++;
+    const sit = R.prazo(s).situacao;
+    if (sit === 'atrasada') d.atrasadas++;
+    if (sit === 'entregue_no_prazo' || sit === 'entregue_atrasada') { d.n++; if (sit === 'entregue_no_prazo') d.ok++; }
+  }
+  const mot = {};
+  lista.forEach((s) => { if (s.atraso_motivo) mot[s.atraso_motivo] = (mot[s.atraso_motivo] || 0) + 1; });
+  const motTop = Object.entries(mot).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  const [rc, oc, en] = [et.rc[0], et.oc[0], et.entrega[0]];
+  return `<div class="head"><div><h1>${atrasadas.length ? `${plural(atrasadas.length, 'compra atrasada', 'compras atrasadas')} agora` : 'Nenhuma compra atrasada agora'}</h1>
+    <p class="muted">${lista.length} solicitações no período, ${abertas.length} ainda em andamento.</p></div>
+    <form class="filters" data-busca="painel"><select name="periodo" aria-label="Período" data-auto>${opcoes([['90d', 'Últimos 90 dias'], ['12m', 'Últimos 12 meses'], ['ano', 'Este ano'], ['tudo', 'Todo o histórico']], periodo, (x) => x[0], (x) => x[1])}</select>
+      <select name="dep" aria-label="Departamento" data-auto><option value="">Todos os departamentos</option>${opcoes(c.departamentos.map((d) => d.nome), q.dep)}</select></form></div>
+  <div class="kpis">
+    <a class="card kpi ${atrasadas.length ? 'alert' : ''}" href="${link('/compras', { foco: 'atrasadas' })}" style="text-decoration:none;color:inherit"><div class="l">Atrasadas agora</div><div class="v">${atrasadas.length}</div><div class="s">de ${abertas.length} em andamento</div></a>
+    <div class="card kpi"><div class="l">RC criada no prazo</div><div class="v">${pct(sla.filter(Boolean).length, sla.length)}</div><div class="s">em até ${R.param(c, 'sla_rc_dias')} dias · ${sla.length} solicitações</div></div>
+    <div class="card kpi"><div class="l">Entregue no prazo</div><div class="v">${pct(ent.filter((x) => x === 'entregue_no_prazo').length, ent.length)}</div><div class="s">na data pedida · ${ent.length} entregas com data</div></div>
+    <div class="card kpi"><div class="l">Nota das compras</div><div class="v">${notas.length ? (notas.reduce((a, b) => a + b, 0) / notas.length).toFixed(1).replace('.', ',') : '—'}</div><div class="s">${notas.length} avaliações, de 1 a 5</div></div>
+  </div>
+  <section class="card pad sect"><h2>Onde o tempo vai</h2><p class="muted small" style="margin-top:6px">Dias em cada trecho, mediana das solicitações do período.</p>
+    ${rc != null || oc != null || en != null ? `<div class="flow" role="img" aria-label="Abertura até RC ${rc} dias, RC até pedido ${oc} dias, pedido até entrega ${en} dias">${[[rc, 'f1'], [oc, 'f2'], [en, 'f3']].filter(([v]) => v != null).map(([v, k]) => `<div class="${k}" style="flex:${Math.max(v, 1)}">${v} d</div>`).join('')}</div>
+    <div class="flowleg"><div><i style="background:#718c91"></i><b>Abertura → RC</b><span class="muted">${et.rc[1]} medições</span></div><div><i style="background:#6a8479"></i><b>RC → pedido</b><span class="muted">${et.oc[1]} medições</span></div><div><i style="background:#527345"></i><b>Pedido → entrega</b><span class="muted">${et.entrega[1]} medições</span></div></div>`
+    : '<p class="muted" style="margin-top:16px">Ainda não há datas de RC, pedido e entrega suficientes no período. Os dados antigos do SharePoint não têm essas datas; elas passam a ser medidas pelo app.</p>'}</section>
+  <div class="grid2 sect">
+    <section class="card pad"><h2>Novas solicitações por mês</h2>${porMes.length ? `<div class="cols" role="img" aria-label="Solicitações por mês">${porMes.map(([m, n]) => `<div><b>${n}</b><i style="height:${((100 * n) / maxMes).toFixed(1)}%"></i><span>${m.slice(5)}/${m.slice(2, 4)}</span></div>`).join('')}</div>` : '<p class="muted" style="margin-top:16px">Sem dados no período.</p>'}</section>
+    <section class="card pad"><h2 style="margin-bottom:20px">Principais motivos de atraso</h2>${motTop.length ? `<div class="bars">${motTop.map(([n, v]) => `<div class="bar"><span>${esc(n)}</span><span class="b"><i style="width:${((100 * v) / motTop[0][1]).toFixed(1)}%"></i></span><span class="v">${v}</span></div>`).join('')}</div>` : '<p class="muted">Nenhum atraso justificado no período.</p>'}</section>
+  </div>
+  <section class="card sect"><div class="pad" style="padding-bottom:8px"><h2>Por departamento</h2></div><div class="scroll"><table class="stack"><thead><tr><th>Departamento</th><th class="n">Solicitações</th><th class="n">Atrasadas agora</th><th class="n">Entregue no prazo</th></tr></thead><tbody>
+    ${Object.entries(deps).sort((a, b) => b[1].qtd - a[1].qtd).map(([n, d]) => `<tr><td data-l="Departamento">${esc(n)}</td><td class="n" data-l="Solicitações">${d.qtd}</td><td class="n" data-l="Atrasadas" style="${d.atrasadas ? 'color:var(--red);font-weight:650' : ''}">${d.atrasadas}</td><td class="n" data-l="No prazo">${pct(d.ok, d.n)}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">Sem dados no período.</td></tr>'}
+  </tbody></table></div></section>`;
+};
+
+// ------------------------------------------------------------------ senha e administração
+PAGINAS.senha = () => `<div style="max-width:460px"><div class="head"><div><h1>${App.usuario.trocar ? 'Crie sua senha' : 'Trocar senha'}</h1>
+  <p class="muted">${App.usuario.trocar ? 'Você entrou com uma senha provisória. Escolha a sua para continuar.' : 'A senha antiga para de funcionar na hora.'}</p></div></div>
+  <form data-acao="trocar-senha" class="card pad stack-sm">
+    <div><label class="f" for="nova">Nova senha</label><input type="password" id="nova" name="nova" autocomplete="new-password" minlength="10" required><p class="hint">Pelo menos 10 caracteres. Uma frase curta é fácil de lembrar e difícil de adivinhar.</p></div>
+    <div><label class="f" for="conf">Repita a nova senha</label><input type="password" id="conf" name="conf" autocomplete="new-password" required></div>
+    <button class="btn pri full">Salvar senha</button></form></div>`;
+
+PAGINAS.admin = ([qual]) => {
+  if (App.usuario.papel !== 'admin') return '<div class="card empty"><h2>Só para administradores</h2></div>';
+  const c = cad();
+  const chaves = Dados.chaves();
+  if (qual === 'cadastros') {
+    const lista = (titulo, nome, itens, campos) => `<section class="card pad sect"><h2 style="margin-bottom:14px">${titulo}</h2>
+      <form data-acao="cad-salvar" data-lista="${nome}"><div class="scroll"><table><thead><tr>${campos.map(([, n]) => `<th>${n}</th>`).join('')}<th class="n">Ativo</th></tr></thead><tbody>
+      ${itens.map((x, i) => `<tr>${campos.map(([k], j) => `<td>${j === 0 ? `<b>${esc(x[k])}</b>` : k === 'grupo' ? `<select name="${i}-${k}">${opcoes(['Contagem', 'Embalagem', 'Medida', 'Serviço'], x[k])}</select>` : `<input type="text" name="${i}-${k}" value="${esc(x[k])}">`}</td>`).join('')}
+        <td class="n"><input type="checkbox" name="${i}-ativo" ${x.ativo !== false ? 'checked' : ''} aria-label="Ativo"></td></tr>`).join('')}
+      <tr>${campos.map(([k, n]) => `<td>${k === 'grupo' ? `<select name="novo-${k}">${opcoes(['Contagem', 'Embalagem', 'Medida', 'Serviço'], 'Contagem')}</select>` : `<input type="text" name="novo-${k}" placeholder="Novo: ${n.toLowerCase()}">`}</td>`).join('')}<td></td></tr>
+      </tbody></table></div><button class="btn" style="margin-top:14px">Salvar ${titulo.toLowerCase()}</button></form></section>`;
+    return `<div class="head"><div><h1>Cadastros</h1><p class="muted">Desative em vez de apagar: o histórico continua mostrando o nome.</p></div></div>
+      <section class="card pad"><h2 style="margin-bottom:14px">Parâmetros</h2><form data-acao="param-salvar" class="stack-sm">
+        ${Object.keys(R.PARAM_PADRAO).map((k) => `<div class="grid2" style="align-items:center"><label class="f" for="p-${k}" style="margin:0">${R.PARAM_NOME[k]}</label><input type="number" min="1" id="p-${k}" name="${k}" value="${R.param(c, k)}"></div>`).join('')}
+        <button class="btn">Salvar parâmetros</button></form></section>
+      ${lista('Centros', 'centros', c.centros, [['codigo', 'Código'], ['descricao', 'Descrição']])}
+      ${lista('Departamentos', 'departamentos', c.departamentos, [['nome', 'Nome']])}
+      ${lista('Unidades', 'unidades', c.unidades, [['sigla', 'Sigla'], ['nome', 'Nome'], ['grupo', 'Grupo']])}
+      ${lista('Motivos de atraso', 'motivos', c.motivos, [['nome', 'Nome']])}`;
+  }
+  const tem = (u) => u.email && u.ativo;
+  const ordem = [...c.usuarios].sort((a, b) => (tem(b) - tem(a)) || a.nome.localeCompare(b.nome));
+  const papel = { solicitante: 'Solicitante', suprimentos: 'Comprador', admin: 'Administrador' };
+  aoRenderizar(() => Promise.all(ordem.filter(tem).map(async (u) => {
+    const ok = !!chaves[await Cripto.emailHash(u.email)];
+    const el = document.querySelector(`[data-chave="${u.id}"]`);
+    if (el && !ok) el.innerHTML = '<span class="pz pz-atrasada">sem senha</span>';
+  })));
+  return `<div class="head"><div><h1>Pessoas e acessos</h1><p class="muted">Quem tem acesso entra com o próprio e-mail e senha. ${c.usuarios.filter(tem).length} com acesso, ${c.usuarios.filter((u) => !tem(u)).length} sem acesso (vieram do SharePoint ou foram desligadas).</p></div>
+    <button class="btn pri" data-open="dlg-pessoa">+ Dar acesso a alguém</button></div>
+  <div class="card scroll"><table class="stack"><thead><tr><th>Pessoa</th><th>E-mail</th><th>Perfil</th><th>Acesso</th><th></th></tr></thead><tbody>
+  ${ordem.map((u) => `<tr><td data-l="Pessoa"><b>${esc(u.nome)}</b><div class="tiny muted">${esc(u.dep || '')}${u.cargo ? ` · ${esc(u.cargo)}` : ''}</div></td>
+    <td data-l="E-mail">${esc(u.email || '—')}</td>
+    <td data-l="Perfil"><form data-acao="papel"><input type="hidden" name="uid" value="${u.id}"><select name="papel" data-auto-submit aria-label="Perfil de ${esc(u.nome)}">${opcoes(Object.keys(papel), u.papel, (x) => x, (x) => papel[x])}</select></form></td>
+    <td data-l="Acesso" data-chave="${u.id}">${tem(u) ? `<span class="pz pz-no_prazo">ativo</span>${u.trocar ? ' <span class="tiny muted">senha provisória</span>' : ''}` : '<span class="muted">sem acesso</span>'}</td>
+    <td class="n">${tem(u) ? `${u.id !== App.usuario.id ? `<button class="link small" data-click="nova-senha" data-uid="${u.id}">Nova senha</button> · <button class="link warn small" data-click="tirar-acesso" data-uid="${u.id}">Tirar acesso</button>` : '<span class="tiny muted">você</span>'}` : `<button class="link small" data-open="dlg-pessoa" data-uid="${u.id}" data-nome="${esc(u.nome)}" data-email="${esc(u.email || '')}" data-dep="${esc(u.dep || '')}" data-papel="${u.papel}">Dar acesso</button>`}</td></tr>`).join('')}
+  </tbody></table></div>
+  <dialog id="dlg-pessoa"><form data-acao="dar-acesso" class="stack-sm"><h2>Dar acesso</h2><input type="hidden" name="uid">
+    <div><label class="f">Nome</label><input type="text" name="nome" required></div>
+    <div><label class="f">E-mail da empresa</label><input type="email" name="email" required></div>
+    <div class="grid2"><div><label class="f">Perfil</label><select name="papel">${opcoes(Object.keys(papel), 'solicitante', (x) => x, (x) => papel[x])}</select></div>
+      <div><label class="f">Departamento</label><select name="dep"><option value="">—</option>${opcoes(c.departamentos.map((d) => d.nome), '')}</select></div></div>
+    <p class="hint">O sistema cria uma senha provisória para você passar à pessoa. No primeiro acesso ela escolhe a dela.</p>
+    <div class="acts"><button type="button" class="btn" data-close>Voltar</button><button class="btn pri">Dar acesso</button></div></form></dialog>
+  <dialog id="dlg-senha"><div class="stack-sm"><h2>Senha provisória</h2><p>Passe para <b data-nome></b> por um canal seguro (Teams, pessoalmente). Ela não aparece de novo.</p>
+    <p class="flash senha" style="font-size:20px;text-align:center" data-senha></p><p class="hint">E-mail de acesso: <b data-email></b> · Endereço: <span data-url></span></p>
+    <div class="acts"><button type="button" class="btn pri" data-close>Pronto</button></div></div></dialog>`;
+};
+
+// ------------------------------------------------------------------ ações
+const A = {};
+async function rodar(fn, el) {
+  const botoes = el ? [...el.querySelectorAll('button')] : [];
+  botoes.forEach((b) => { b.disabled = true; });
+  try {
+    await fn();
+  } catch (e) {
+    console.error(e);
+    flash(e.message || String(e), 'erro');
+    render();
+  } finally {
+    botoes.forEach((b) => { b.disabled = false; });
+  }
+}
+const sol = (fd) => { const s = Dados.sol(fd.get('sid')); if (!s) throw new Error('Solicitação não encontrada.'); return s; };
+const voltar = (s, msg) => { if (msg) flash(msg); ir(`#/s/${s.id}`); };
+const MAX_ANEXO = 8 * 1024 * 1024;
+async function enviarArquivos(arquivos, tipo = 'anexo') {
+  const out = [];
+  for (const f of arquivos) {
+    if (!f || !f.size) continue;
+    if (f.size > MAX_ANEXO) throw new Error(`“${f.name}” passa de 8 MB.`);
+    const id = Dados.id('a_');
+    const caminho = `anexos/${id}.enc`;
+    await Loja.gravarAnexo(caminho, new Uint8Array(await f.arrayBuffer()), 'Anexo');
+    out.push({ id, nome: f.name, tipo, tam: f.size, por: App.usuario.id, em: R.agora(), caminho });
+  }
+  return out;
+}
+
+A['salvar-sol'] = async (fd, form) => {
+  const erros = [];
+  const sid = fd.get('sid');
+  const s0 = sid ? Dados.sol(sid) : null;
+  const comum = { dep: fd.get('dep'), centro: fd.get('centro'), prio: fd.get('prio'), precisa: fd.get('precisa'), cat: fd.get('cat'),
+    just: (fd.get('just') || '').trim(), impactos: (fd.get('impactos') || '').trim() || null, obs: (fd.get('obs') || '').trim() || null };
+  if (!comum.dep) erros.push('Escolha o departamento.');
+  if (!comum.centro) erros.push('Escolha o centro.');
+  if (!R.PRIO[comum.prio]) erros.push('Escolha a prioridade.');
+  if (!comum.precisa) erros.push('Informe até quando precisa receber.');
+  else if (!s0 && comum.precisa < R.hoje()) erros.push('A data de entrega não pode ser no passado.');
+  if (!comum.cat) erros.push('Escolha a categoria (OPEX ou CAPEX).');
+  if (!comum.just) erros.push('Diga para que será usado.');
+  if (comum.prio === 'ALTA' && !comum.impactos) erros.push('Prioridade alta: diga o que acontece se não chegar a tempo.');
+  const itens = [];
+  form.querySelectorAll('[data-item]').forEach((el, n) => {
+    const g = (k) => el.querySelector(`[name$="-${k}"]`);
+    const titulo = g('titulo').value.trim();
+    const qtd = lerNum(g('qtd').value);
+    const un = g('un').value;
+    const sem = g('sem_preco').checked;
+    const preco = sem ? null : lerNum(g('preco').value);
+    const linkRef = g('link').value.trim();
+    const rot = form.querySelectorAll('[data-item]').length > 1 ? `Item ${n + 1}: ` : '';
+    if (!titulo) erros.push(`${rot}diga o que precisa.`);
+    if (!(qtd > 0)) erros.push(`${rot}quantidade inválida.`);
+    if (!un) erros.push(`${rot}escolha a unidade.`);
+    if (Number.isNaN(preco) || (preco != null && preco < 0)) erros.push(`${rot}preço inválido.`);
+    if (linkRef && !/^https?:\/\//i.test(linkRef)) erros.push(`${rot}o link deve começar com http:// ou https://.`);
+    const emb = cad().unidades.find((u) => u.sigla === un)?.grupo === 'Embalagem' ? g('emb').value.trim() || null : null;
+    itens.push({ titulo, qtd, un, emb, preco: preco == null || Number.isNaN(preco) ? null : preco, desc: g('desc').value.trim() || null,
+      marca: g('marca').value.trim() || null, sap: g('sap').value.trim() || null, link: linkRef || null, foto: g('foto').files[0] });
+  });
+  if (erros.length) { alert(`Confira:\n• ${erros.join('\n• ')}`); return; }
+  const anexos = await enviarArquivos(fd.getAll('anexos'));
+  if (s0) {
+    const it = itens[0];
+    const fotos = await enviarArquivos([it.foto], 'foto');
+    delete it.foto;
+    const trav = R.travada(App.usuario, s0);
+    await Dados.alterar(s0.id, (s) => {
+      const novo = { ...comum, ...(trav ? {} : it) };
+      const nomes = { titulo: 'item', qtd: 'quantidade', un: 'unidade', emb: 'embalagem', preco: 'preço', desc: 'especificação', marca: 'marca', sap: 'código SAP', link: 'link',
+        dep: 'departamento', centro: 'centro', prio: 'prioridade', precisa: 'data', cat: 'categoria', just: 'justificativa', impactos: 'impactos', obs: 'observações' };
+      const mud = Object.keys(novo).filter((k) => String(s[k] ?? '') !== String(novo[k] ?? ''));
+      Object.assign(s, novo);
+      s.anexos = [...(s.anexos || []), ...anexos, ...fotos];
+      if (mud.length || anexos.length || fotos.length) reg(s, `Solicitação editada${mud.length ? `: ${mud.map((k) => nomes[k]).join(', ')}` : ''}${anexos.length + fotos.length ? ` (+${anexos.length + fotos.length} anexo)` : ''}.`);
+    }, 'Edita solicitação');
+    voltar(s0, 'Alterações salvas.');
+    return;
+  }
+  const criadas = [];
+  for (const it of itens) {
+    const fotos = await enviarArquivos([it.foto], 'foto');
+    delete it.foto;
+    const agora = R.agora();
+    const s = { id: Dados.id('s_'), cod: `SOL-${agora.slice(2, 4)}${agora.slice(5, 7)}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
+      criado: agora, por: App.usuario.id, origem: 'app', ...comum, ...it, anexos: [...anexos, ...fotos], hist: [] };
+    reg(s, 'Solicitação criada.');
+    await Dados.criar(s);
+    criadas.push(s);
+  }
+  App.sujo = false;
+  if (criadas.length === 1) voltar(criadas[0], 'Solicitação enviada ao comprador.');
+  else { flash(`${criadas.length} solicitações enviadas, uma por item.`); ir('#/minhas'); }
+};
+
+A.assumir = async (fd) => { const s = sol(fd); await Dados.alterar(s.id, (x) => { x.resp = App.usuario.id; reg(x, `Assumida por ${App.usuario.nome}.`); }); voltar(s, 'Agora você é o responsável.'); };
+A.encaminhar = async (fd) => { const s = sol(fd); const r = fd.get('resp'); await Dados.alterar(s.id, (x) => { x.resp = r; reg(x, `Encaminhada para ${nomeDe(r)}.`); }); voltar(s, 'Encaminhada.'); };
+A.devolver = async (fd) => {
+  const s = sol(fd);
+  const txt = (fd.get('texto') || '').trim();
+  if (!txt) throw new Error('Escreva o que o solicitante precisa ajustar.');
+  const mont = Dados.montagens().find((m) => m.itens.includes(s.id));
+  if (mont) await Dados.alterarMontagens((ms) => ms.map((m) => ({ ...m, itens: m.itens.filter((x) => x !== s.id) })));
+  await Dados.alterar(s.id, (x) => {
+    x.pend = txt; x.pend_em = R.agora(); x.retornou_em = null; x.resp ||= App.usuario.id;
+    if (mont) reg(x, 'Retirada da RC em montagem para ajuste.');
+    reg(x, txt, 'pendencia');
+  }, 'Devolve para ajuste');
+  voltar(s, 'Devolvida ao solicitante para ajuste.');
+};
+A['encerrar-pend'] = async (fd) => { const s = sol(fd); await Dados.alterar(s.id, (x) => { x.pend = null; x.pend_em = null; reg(x, 'Ajuste resolvido por outro canal.'); }); voltar(s, 'Pendência encerrada.'); };
+A.revisada = async (fd) => { const s = sol(fd); await Dados.alterar(s.id, (x) => { x.retornou_em = null; reg(x, 'Ajuste revisado pelo comprador.'); }); voltar(s); };
+A.reenviar = async (fd) => {
+  const s = sol(fd);
+  const txt = (fd.get('texto') || '').trim();
+  const arq = await enviarArquivos(fd.getAll('arquivos'));
+  if (!txt && !arq.length) throw new Error('Escreva o que foi ajustado ou anexe o que foi pedido.');
+  await Dados.alterar(s.id, (x) => {
+    x.anexos = [...(x.anexos || []), ...arq];
+    reg(x, (txt || 'Ajustado.') + (arq.length ? `\nAnexos: ${arq.map((a) => a.nome).join(', ')}` : ''), 'resposta');
+    x.pend = null; x.pend_em = null; x.retornou_em = R.agora();
+  }, 'Reenvia ajuste');
+  voltar(s, 'Reenviada. A solicitação voltou para o comprador.');
+};
+A.comentar = async (fd) => {
+  const s = sol(fd);
+  const txt = (fd.get('texto') || '').trim();
+  const arq = await enviarArquivos([fd.get('arquivo')]);
+  if (!txt && !arq.length) throw new Error('Escreva um comentário.');
+  await Dados.alterar(s.id, (x) => { x.anexos = [...(x.anexos || []), ...arq]; reg(x, (txt || '') + (arq.length ? `\nAnexo: ${arq[0].nome}` : ''), 'comentario'); }, 'Comentário');
+  App.sujo = false;
+  ir(`#/s/${s.id}`);
+  setTimeout(() => document.getElementById('historico')?.scrollIntoView(), 50);
+};
+
+async function aplicarRC(sids, numeroRc, data) {
+  const num = numSap(numeroRc);
+  if (!num) throw new Error('Número da RC inválido: use de 6 a 12 dígitos, como aparece no SAP.');
+  let n = Math.max(0, ...Dados.todas().filter((s) => s.rc === num).map((s) => s.item_rc || 0));
+  const plano = new Map(sids.map((sid) => [sid, (n += 10)]));
+  await Dados.alterarVarias(sids, (s) => {
+    s.rc = num; s.item_rc = plano.get(s.id); s.data_rc = data || R.hoje(); s.resp ||= App.usuario.id; s.pend = null; s.retornou_em = null;
+    reg(s, `Incluída na RC ${num}, item ${plano.get(s.id)}.`);
+  }, `RC ${num}`);
+  if (Dados.montagens().some((m) => m.itens.some((x) => plano.has(x)))) {
+    await Dados.alterarMontagens((ms) => ms.map((m) => ({ ...m, itens: m.itens.filter((x) => !plano.has(x)) })));
+  }
+  return num;
+}
+A['rc-direto'] = async (fd) => { const s = sol(fd); const num = await aplicarRC([s.id], fd.get('numero'), fd.get('data')); voltar(s, `RC ${num} registrada.`); };
+
+function idsDoForm(fd, form) {
+  const ids = fd.getAll('itens').filter(Boolean);
+  if (ids.length) return ids;
+  if (fd.get('sid')) return [fd.get('sid')];
+  return [];
+}
+A.oc = async (fd, form) => {
+  const ids = idsDoForm(fd, form).filter((id) => ['rc', 'oc'].includes(R.etapaItem(Dados.sol(id) || {})));
+  if (!ids.length) throw new Error('Marque pelo menos uma linha com RC.');
+  const num = numSap(fd.get('numero'));
+  if (!num) throw new Error('Número do pedido inválido: use de 6 a 12 dígitos.');
+  const forn = (fd.get('forn') || '').trim() || null;
+  const prev = fd.get('prev') || null;
+  await Dados.alterarVarias(ids, (s) => {
+    s.oc = num; s.data_oc = fd.get('data') || R.hoje(); if (forn) s.forn = forn; if (prev) s.prev = prev;
+    reg(s, `Pedido (OC) ${num} emitido pelo Suprimentos${forn ? `. Fornecedor: ${forn}` : ''}${prev ? `. Previsão: ${dataCurta(prev)}` : ''}.`);
+  }, `Pedido ${num}`);
+  if (ids.length === 1 && fd.get('sid')) voltar(Dados.sol(ids[0]), `Pedido ${num} registrado.`);
+  else { flash(`Pedido ${num} lançado em ${plural(ids.length, 'linha', 'linhas')}. Agora elas estão em “Entrega”.`); ir(link('/compras', { aba: 'entrega' })); }
+};
+A.previsao = async (fd, form) => {
+  const ids = idsDoForm(fd, form);
+  const prev = fd.get('prev');
+  if (!ids.length) throw new Error('Marque pelo menos uma linha.');
+  if (!prev) throw new Error('Informe a nova previsão.');
+  await Dados.alterarVarias(ids, (s) => { s.prev = prev; reg(s, `Previsão de entrega: ${dataCurta(prev)}.`); }, 'Previsão de entrega');
+  if (fd.get('sid')) voltar(Dados.sol(ids[0]), 'Previsão atualizada.');
+  else { flash(`Previsão atualizada em ${plural(ids.length, 'linha', 'linhas')}.`); render(); }
+};
+A.atraso = async (fd) => { const s = sol(fd); const m = fd.get('motivo'); if (!m) throw new Error('Escolha o motivo.'); await Dados.alterar(s.id, (x) => { x.atraso_motivo = m; x.atraso_txt = (fd.get('texto') || '').trim() || null; reg(x, `Atraso justificado: ${m}.`); }); voltar(s, 'Justificativa salva.'); };
+A.imob = async (fd) => { const s = sol(fd); await Dados.alterar(s.id, (x) => { x.imob = (fd.get('numero') || '').trim() || null; reg(x, `Imobilizado / OI: ${x.imob || 'removido'}.`); }); voltar(s, 'Salvo.'); };
+A.receber = async (fd) => {
+  const s = sol(fd);
+  const rec = fd.get('rec') || null;
+  const obs = (fd.get('obs') || '').trim() || null;
+  if (rec && rec !== 'total' && !obs) throw new Error('Descreva o que veio faltando ou com problema.');
+  await Dados.alterar(s.id, (x) => {
+    x.rec = rec; x.rec_obs = obs; x.data_rec = rec ? fd.get('data') || R.hoje() : null;
+    reg(x, rec ? `${R.RECEB[rec]}${obs ? `: ${obs}` : ''}.` : 'Recebimento desfeito: ainda não chegou.');
+  }, 'Recebimento');
+  voltar(s, rec === 'total' ? 'Recebimento registrado. Compra concluída.' : 'Recebimento registrado.');
+};
+A.avaliar = async (fd) => {
+  const s = sol(fd);
+  const nota = +fd.get('nota');
+  const com = (fd.get('comentario') || '').trim();
+  if (!(nota >= 1 && nota <= 5)) throw new Error('Escolha de 1 a 5 estrelas.');
+  if (nota < R.param(cad(), 'nota_minima_sem_comentario') && !com) throw new Error('Para notas baixas, conte o que aconteceu.');
+  await Dados.alterar(s.id, (x) => { x.nota = nota; x.nota_txt = com || null; x.avaliada_em = R.agora(); reg(x, `Avaliou com ${nota} ${nota === 1 ? 'estrela' : 'estrelas'}.`); });
+  voltar(s, 'Obrigado pela avaliação!');
+};
+A.cancelar = async (fd) => {
+  const s = sol(fd);
+  const m = (fd.get('motivo') || '').trim();
+  if (!m) throw new Error('Diga o motivo do cancelamento.');
+  if (Dados.montagens().some((x) => x.itens.includes(s.id))) await Dados.alterarMontagens((ms) => ms.map((x) => ({ ...x, itens: x.itens.filter((i) => i !== s.id) })));
+  await Dados.alterar(s.id, (x) => { x.cancelada = true; x.motivo_canc = m; reg(x, `Cancelada: ${m}`); }, 'Cancela solicitação');
+  voltar(s, 'Solicitação cancelada.');
+};
+
+A.juntar = async (fd) => {
+  const ids = fd.getAll('itens').filter((id) => { const s = Dados.sol(id); return s && R.livre(s); });
+  if (!ids.length) throw new Error('Marque pelo menos uma linha sem RC.');
+  const destino = fd.get('montagem');
+  let mid = destino;
+  await Dados.alterarMontagens((ms) => {
+    const semEstas = ms.map((m) => ({ ...m, itens: m.itens.filter((x) => !ids.includes(x) || m.id === destino) }));
+    let m = semEstas.find((x) => x.id === destino);
+    if (!m) {
+      const ss = ids.map(Dados.sol);
+      const centros = [...new Set(ss.map((s) => s.centro))];
+      const cats = [...new Set(ss.map((s) => s.cat))];
+      m = { id: Dados.id('m_'), centro: centros.length === 1 ? centros[0] : null, cat: cats.length === 1 ? cats[0] : null, por: App.usuario.id, criado: R.agora(), itens: [] };
+      semEstas.push(m);
+    }
+    mid = m.id;
+    m.itens = [...new Set([...m.itens, ...ids])];
+    return semEstas.filter((x) => x.itens.length || x.id === m.id);
+  }, 'Monta RC');
+  flash(`${plural(ids.length, 'linha adicionada', 'linhas adicionadas')} à RC em montagem.`);
+  App.sujo = false;
+  ir(`#/montagem/${mid}`);
+};
+A['criar-rc'] = async (fd) => {
+  const m = Dados.montagens().find((x) => x.id === fd.get('mid'));
+  if (!m) throw new Error('Esta RC em montagem não existe mais.');
+  const ids = m.itens.map(Dados.sol).filter(Boolean).sort(R.ordemUrgencia(prazosAtuais())).map((s) => s.id);
+  const num = await aplicarRC(ids, fd.get('numero'), fd.get('data'));
+  await Dados.alterarMontagens((ms) => ms.filter((x) => x.id !== m.id));
+  flash(`RC ${num} criada com ${plural(ids.length, 'linha', 'linhas')}. Agora ela está em “Com Suprimentos”.`);
+  ir(link('/compras', { aba: 'suprimentos' }));
+};
+
+A['trocar-senha'] = async (fd) => {
+  const nova = fd.get('nova') || '';
+  if (nova.length < 10) throw new Error('A senha precisa ter pelo menos 10 caracteres.');
+  if (nova !== fd.get('conf')) throw new Error('As duas senhas não conferem.');
+  const ent = await Cripto.embrulhar(App.rawK, nova);
+  const h = await Cripto.emailHash(App.usuario.email);
+  await Dados.alterarChaves((k) => { k[h] = ent; }, 'Troca de senha');
+  await Dados.alterarCad((c) => { const u = c.usuarios.find((x) => x.id === App.usuario.id); if (u) u.trocar = false; }, 'Troca de senha');
+  App.usuario = Dados.cad().usuarios.find((x) => x.id === App.usuario.id) || App.usuario;
+  flash('Senha salva.');
+  ir(comprador() ? '#/compras' : '#/minhas');
+};
+
+A['dar-acesso'] = async (fd) => {
+  const email = (fd.get('email') || '').trim().toLowerCase();
+  const nome = (fd.get('nome') || '').trim();
+  if (!nome || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error('Informe nome e e-mail válidos.');
+  const uid = fd.get('uid');
+  if (cad().usuarios.some((u) => u.email === email && u.id !== uid && u.ativo)) throw new Error('Já existe alguém com este e-mail.');
+  const senha = Cripto.senhaAleatoria();
+  const h = await Cripto.emailHash(email);
+  const ent = await Cripto.embrulhar(App.rawK, senha);
+  await Dados.alterarCad((c) => {
+    let u = c.usuarios.find((x) => x.id === uid);
+    if (!u) { u = { id: Dados.id('u_') }; c.usuarios.push(u); }
+    Object.assign(u, { nome, email, papel: fd.get('papel') || 'solicitante', dep: fd.get('dep') || u.dep || null, ativo: true, trocar: true });
+  }, 'Acesso');
+  await Dados.alterarChaves((k) => { k[h] = ent; }, 'Acesso');
+  mostrarSenha(nome, email, senha);
+};
+function mostrarSenha(nome, email, senha) {
+  render();
+  const d = document.getElementById('dlg-senha');
+  d.querySelector('[data-nome]').textContent = nome;
+  d.querySelector('[data-email]').textContent = email;
+  d.querySelector('[data-senha]').textContent = senha;
+  d.querySelector('[data-url]').textContent = location.href.split('#')[0];
+  d.showModal();
+}
+A.papel = async (fd) => {
+  const uid = fd.get('uid');
+  if (uid === App.usuario.id && fd.get('papel') !== 'admin') throw new Error('Você não pode tirar o próprio perfil de administrador.');
+  await Dados.alterarCad((c) => { const u = c.usuarios.find((x) => x.id === uid); if (u) u.papel = fd.get('papel'); }, 'Perfil');
+  flash('Perfil alterado.');
+  render();
+};
+A['param-salvar'] = async (fd) => {
+  await Dados.alterarCad((c) => { c.parametros ||= {}; for (const k of Object.keys(R.PARAM_PADRAO)) { const v = +fd.get(k); if (v > 0) c.parametros[k] = v; } }, 'Parâmetros');
+  flash('Parâmetros salvos.');
+  render();
+};
+A['cad-salvar'] = async (fd, form) => {
+  const nome = form.dataset.lista;
+  const chave = { centros: 'codigo', departamentos: 'nome', unidades: 'sigla', motivos: 'nome' }[nome];
+  await Dados.alterarCad((c) => {
+    const lista = c[nome] || (c[nome] = []);
+    lista.forEach((x, i) => {
+      x.ativo = fd.get(`${i}-ativo`) === 'on';
+      for (const k of ['descricao', 'nome', 'grupo']) if (fd.has(`${i}-${k}`) && k !== chave) x[k] = (fd.get(`${i}-${k}`) || '').trim() || null;
+    });
+    const novo = (fd.get(`novo-${chave}`) || '').trim();
+    if (novo) {
+      if (lista.some((x) => String(x[chave]).toLowerCase() === novo.toLowerCase())) throw new Error(`“${novo}” já existe.`);
+      const x = { [chave]: novo, ativo: true };
+      for (const k of ['descricao', 'nome', 'grupo']) if (fd.has(`novo-${k}`) && k !== chave) x[k] = (fd.get(`novo-${k}`) || '').trim() || null;
+      lista.push(x);
+    }
+  }, 'Cadastros');
+  flash('Cadastro salvo.');
+  render();
+};
+
+// cliques
+const C = {};
+C.tema = () => {
+  const r = document.documentElement;
+  const atual = r.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  r.dataset.theme = atual === 'dark' ? 'light' : 'dark';
+  try { localStorage.setItem('tema', r.dataset.theme); } catch { /* ok */ }
+};
+C.sair = () => { sessionStorage.removeItem('compras:k'); sessionStorage.removeItem('compras:email'); location.reload(); };
+C.recarregar = () => render();
+C['add-item'] = () => {
+  const itens = document.getElementById('itens');
+  const n = itens.querySelectorAll('[data-item]').length;
+  itens.insertAdjacentHTML('beforeend', itemForm(Date.now() % 100000 + n));
+  const f = document.getElementById('form-sol');
+  f._renumerar(); f._totais();
+  itens.lastElementChild.querySelector('input').focus();
+};
+C['remover-item'] = (el) => { el.closest('[data-item]').remove(); const f = document.getElementById('form-sol'); f._renumerar(); f._totais(); };
+async function copiar(botao, txt) {
+  try { await navigator.clipboard.writeText(txt); } catch {
+    const ta = Object.assign(document.createElement('textarea'), { value: txt });
+    document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove();
+  }
+  const antes = botao.dataset.rotulo || (botao.dataset.rotulo = botao.textContent);
+  botao.textContent = 'Copiado! Cole no SAP ou no Excel';
+  setTimeout(() => { botao.textContent = antes; }, 2500);
+}
+C['copiar-sap'] = (el) => {
+  const lote = document.getElementById('lote');
+  copiar(el, [SAP_CAB.join('\t'), ...lote._marcados().map((c) => c.closest('tr').dataset.sap)].join('\n'));
+};
+C['copiar-de'] = (el) => {
+  const alvo = document.querySelector(el.dataset.alvo);
+  copiar(el, [alvo.dataset.sapCab, ...[...alvo.querySelectorAll('tr[data-sap]')].map((tr) => tr.dataset.sap)].join('\n'));
+};
+C.tirar = (el) => rodar(async () => {
+  const { mid, sid } = el.dataset;
+  await Dados.alterarMontagens((ms) => ms.map((m) => (m.id === mid ? { ...m, itens: m.itens.filter((x) => x !== sid) } : m)));
+  render();
+});
+C['desfazer-montagem'] = (el) => {
+  if (!confirm('Desfazer esta montagem? As linhas voltam para a lista, sem RC.')) return;
+  rodar(async () => { await Dados.alterarMontagens((ms) => ms.filter((m) => m.id !== el.dataset.mid)); flash('Montagem desfeita. As linhas voltaram para a lista.'); ir('#/compras'); });
+};
+C.baixar = (el) => rodar(async () => {
+  const u8 = await Loja.lerAnexo(el.dataset.caminho);
+  const url = URL.createObjectURL(new Blob([u8]));
+  Object.assign(document.createElement('a'), { href: url, download: el.dataset.nome }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+});
+C['nova-senha'] = (el) => {
+  const u = pessoa(el.dataset.uid);
+  if (!confirm(`Criar uma nova senha provisória para ${u.nome}? A senha atual dela para de funcionar.`)) return;
+  rodar(async () => {
+    const senha = Cripto.senhaAleatoria();
+    const ent = await Cripto.embrulhar(App.rawK, senha);
+    const h = await Cripto.emailHash(u.email);
+    await Dados.alterarChaves((k) => { k[h] = ent; }, 'Acesso');
+    await Dados.alterarCad((c) => { const x = c.usuarios.find((y) => y.id === u.id); if (x) x.trocar = true; }, 'Acesso');
+    mostrarSenha(u.nome, u.email, senha);
+  });
+};
+C['tirar-acesso'] = (el) => {
+  const u = pessoa(el.dataset.uid);
+  if (!confirm(`Tirar o acesso de ${u.nome}? As solicitações dela continuam no histórico.`)) return;
+  rodar(async () => {
+    const h = await Cripto.emailHash(u.email);
+    await Dados.alterarChaves((k) => { delete k[h]; }, 'Acesso');
+    await Dados.alterarCad((c) => { const x = c.usuarios.find((y) => y.id === u.id); if (x) x.ativo = false; }, 'Acesso');
+    flash(`${u.nome} não tem mais acesso.`);
+    render();
+  });
+};
+C.exportar = () => {
+  const { q } = rota();
+  const lista = filtrar(Dados.todas().filter((s) => !R.aberta(s)), q);
+  const col = [['Solicitação', (s) => s.cod], ['Aberta em', (s) => dataHora(s.criado)], ['Solicitante', (s) => nomeDe(s.por)], ['Departamento', (s) => s.dep],
+    ['Centro', (s) => s.centro], ['Categoria', (s) => s.cat], ['Prioridade', (s) => R.PRIO[s.prio]], ['Item', (s) => s.titulo], ['Quantidade', (s) => numero(s.qtd)],
+    ['Unidade', (s) => s.un], ['Embalagem', (s) => s.emb], ['Preço unitário', (s) => (s.preco != null ? numero(s.preco) : '')], ['Valor', (s) => (R.valor(s) != null ? numero(R.valor(s)) : '')],
+    ['Precisa até', (s) => dataHora(s.precisa)], ['RC', (s) => s.rc], ['Item RC', (s) => s.item_rc], ['Pedido', (s) => s.oc], ['Fornecedor', (s) => s.forn],
+    ['Recebido em', (s) => dataHora(s.data_rec)], ['Status', (s) => R.NOME[R.status(s)]], ['Prazo', (s) => R.prazo(s).texto], ['Motivo do atraso', (s) => s.atraso_motivo],
+    ['Nota', (s) => s.nota], ['Origem', (s) => s.origem]];
+  const cel = (v) => { const t = String(v ?? ''); return /[;"\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+  const csv = [col.map(([n]) => n).join(';'), ...lista.map((s) => col.map(([, f]) => cel(f(s))).join(';'))].join('\r\n');
+  const url = URL.createObjectURL(new Blob([`﻿${csv}`], { type: 'text/csv;charset=utf-8' }));
+  Object.assign(document.createElement('a'), { href: url, download: `compras-historico-${R.hoje()}.csv` }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+};
+
+// ------------------------------------------------------------------ eventos
+document.addEventListener('submit', (e) => {
+  const form = e.target;
+  if (form.matches('[data-busca]')) {
+    e.preventDefault();
+    const pagina = form.dataset.busca;
+    ir(link(`/${pagina}`, Object.fromEntries(new FormData(form))));
+    return;
+  }
+  const acao = form.dataset.acao;
+  if (!acao || !A[acao]) return;
+  e.preventDefault();
+  if (form.dataset.confirm && !confirm(form.dataset.confirm)) return;
+  rodar(() => A[acao](new FormData(form), form), form);
+});
+document.addEventListener('change', (e) => {
+  if (e.target.matches('[data-auto]')) e.target.form.requestSubmit();
+  if (e.target.matches('[data-auto-submit]')) e.target.form.requestSubmit();
+});
+document.addEventListener('click', (e) => {
+  const c = e.target.closest('[data-click]');
+  if (c && C[c.dataset.click]) { e.preventDefault(); C[c.dataset.click](c); return; }
+  const abrir = e.target.closest('[data-open]');
+  if (abrir) {
+    const d = document.getElementById(abrir.dataset.open);
+    if (d?.showModal) {
+      if (abrir.dataset.uid !== undefined || abrir.dataset.nome !== undefined) {
+        const f = d.querySelector('form');
+        f.reset();
+        for (const k of ['uid', 'nome', 'email', 'dep', 'papel']) if (f.elements[k] && abrir.dataset[k] !== undefined) f.elements[k].value = abrir.dataset[k];
+      }
+      d.showModal();
+    }
+  }
+  const fechar = e.target.closest('[data-close]');
+  if (fechar) fechar.closest('dialog')?.close();
+  const linha = e.target.closest('tr[data-href]');
+  if (linha && !e.target.closest('a,button,input,select,form')) location.hash = linha.dataset.href;
+  const menu = document.querySelector('.me details[open]');
+  if (menu && !menu.contains(e.target)) menu.open = false;
+});
+window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
+
+// ------------------------------------------------------------------ início
+async function iniciarApp() {
+  const kb64 = sessionStorage.getItem('compras:k');
+  const email = sessionStorage.getItem('compras:email');
+  if (!kb64 || !email) { location.reload(); return; }
+  App.rawK = Cripto.b64.de(kb64);
+  App.cfg = window.CONFIG;
+  const raiz = document.getElementById('app');
+  raiz.innerHTML = `<div class="carregando">${SIMBOLO(48)}<p>Carregando os dados…</p></div>`;
+  try {
+    await Loja.iniciar(App.cfg, App.rawK);
+  } catch (e) {
+    raiz.innerHTML = `<div class="carregando"><h2>Não foi possível carregar os dados</h2><p>${esc(e.message)}</p><button class="btn" onclick="location.reload()">Tentar de novo</button> <button class="btn" data-click="sair">Sair</button></div>`;
+    return;
+  }
+  App.usuario = Dados.cad().usuarios.find((u) => u.email === email && u.ativo);
+  if (!App.usuario) {
+    raiz.innerHTML = `<div class="carregando"><h2>Seu acesso não está ativo</h2><p>Fale com o administrador do app.</p><button class="btn" data-click="sair">Sair</button></div>`;
+    return;
+  }
+  Loja.ouvir(atualizarSync);
+  render();
+  const checar = async () => {
+    if (document.visibilityState !== 'visible') return;
+    try {
+      if (await Loja.sincronizar()) {
+        App.usuario = Dados.cad().usuarios.find((u) => u.id === App.usuario.id) || App.usuario;
+        if (App.sujo || document.querySelector('dialog[open]')) { App.pendente = true; atualizarSync(); } else render();
+      }
+    } catch { /* indicador mostra "Sem conexão" */ }
+  };
+  setInterval(checar, 20000);
+  document.addEventListener('visibilitychange', checar);
+}
+iniciarApp();
