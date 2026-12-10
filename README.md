@@ -74,6 +74,7 @@ Para criar o login de alguém, ou gerar senha nova para quem esqueceu (inclusive
 powershell -ExecutionPolicy Bypass -File .\ferramentas\acesso.ps1 -RepoDados DONO/app-compras-dados -Email pessoa@empresa -Nome "Nome da Pessoa" -Papel admin
 ```
 - `-Papel`: `admin` (vê tudo), `suprimentos` (comprador) ou `solicitante`. Depois dá para mudar em **Pessoas e acessos**.
+- Para corrigir o e-mail de alguém sem perder o histórico, use `-Email antigo@empresa -NovoEmail certo@empresa`. O login antigo deixa de valer.
 - O script mostra a senha provisória numa linha sozinha. Copie só os caracteres; a pessoa troca no primeiro acesso.
 
 ## Ver o app como comprador ou solicitante

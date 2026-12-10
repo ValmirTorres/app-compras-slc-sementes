@@ -5,13 +5,15 @@
 
   Papel: admin (vê tudo e pode "ver como" comprador ou solicitante), suprimentos (comprador) ou solicitante.
   Para quem já existe, -Nome e -Papel são opcionais: sem eles, só gera senha nova.
+  Para corrigir o e-mail de alguém (mantém o histórico): -Email antigo@empresa -NovoEmail certo@empresa
   O token é pedido sem aparecer na tela e só existe enquanto o script roda.
 #>
 param(
   [Parameter(Mandatory = $true)][string]$RepoDados,
   [Parameter(Mandatory = $true)][string]$Email,
   [string]$Nome,
-  [ValidateSet('admin', 'suprimentos', 'solicitante')][string]$Papel
+  [ValidateSet('admin', 'suprimentos', 'solicitante')][string]$Papel,
+  [string]$NovoEmail
 )
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path -Parent $PSScriptRoot)
@@ -27,6 +29,7 @@ try {
   $argumentos = @('-E', '-P', 'ferramentas\compras.py', 'acesso', '--repo', $RepoDados, '--email', $Email)
   if ($Nome) { $argumentos += @('--nome', $Nome) }
   if ($Papel) { $argumentos += @('--papel', $Papel) }
+  if ($NovoEmail) { $argumentos += @('--novo-email', $NovoEmail) }
   python @argumentos
   if ($LASTEXITCODE) { throw 'Não deu certo; veja a mensagem acima.' }
 }

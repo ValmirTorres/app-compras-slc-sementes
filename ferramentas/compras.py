@@ -494,6 +494,8 @@ def acesso(a):
     cad_cifrado, sha_cad = _ler_arquivo_gh(base, "cadastros.json.enc", a.ramo, token)
     cad = decifrar_json(k, cad_cifrado, aad_arquivo("cadastros.json.enc"))
     u = next((x for x in cad["usuarios"] if (x.get("email") or "").lower() == email), None)
+    if u is None and a.novo_email:
+        sys.exit(f"Não há ninguém com o e-mail {email} para trocar.")
     if u is None:
         if not a.nome:
             sys.exit("Pessoa nova: informe --nome.")
@@ -508,9 +510,19 @@ def acesso(a):
     u.setdefault("papel", "solicitante")
     u.update(ativo=True, trocar=True)
 
+    chaves, sha_ch = _ler_arquivo_gh(base, "chaves.json", a.ramo, token)
+    if a.novo_email:
+        # troca o e-mail da mesma pessoa: mantém id, histórico e solicitações; o login antigo deixa de valer
+        novo = a.novo_email.strip().lower()
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", novo):
+            sys.exit("Novo e-mail inválido.")
+        if any((x.get("email") or "").lower() == novo and x is not u for x in cad["usuarios"]):
+            sys.exit(f"Já existe outra pessoa com {novo}.")
+        chaves.pop(email_hash(email, sal), None)
+        u["email"] = email = novo
+
     senha = senha_aleatoria()
     h = email_hash(email, sal)
-    chaves, sha_ch = _ler_arquivo_gh(base, "chaves.json", a.ramo, token)
     chaves[h] = embrulhar(k, senha, h)
     # primeiro as chaves: se o segundo passo falhar, rodar de novo só refaz
     _gravar_arquivo_gh(base, "chaves.json", a.ramo, token, chaves, sha_ch, f"Acesso: {u['id']}")
@@ -701,6 +713,7 @@ def main():
     ac.add_argument("--nome")
     ac.add_argument("--papel", choices=["admin", "suprimentos", "solicitante"])
     ac.add_argument("--dep")
+    ac.add_argument("--novo-email", help="troca o e-mail da pessoa (mantém o histórico; gera senha provisória para o novo)")
     ac.add_argument("--ramo", default="dados")
     ac.add_argument("--api", default=GITHUB_API)
     ac.set_defaults(f=acesso)
