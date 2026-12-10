@@ -67,6 +67,20 @@ Pré-requisitos: Python 3.11+ com `pip install cryptography`, e Git.
 6. **Publique o site.** Faça commit e push do `index.html`. Depois, em *Settings → Pages* do repositório do site, escolha *Deploy from a branch*, `main`, pasta `/ (root)`.
 7. Entre no endereço do Pages com o seu e-mail e a senha provisória. Em **Pessoas e acessos**, dê acesso aos outros.
 
+## Logins pelo terminal
+
+Para criar o login de alguém, ou gerar senha nova para quem esqueceu (inclusive você):
+```powershell
+powershell -ExecutionPolicy Bypass -File .\ferramentas\acesso.ps1 -RepoDados DONO/app-compras-dados -Email pessoa@empresa -Nome "Nome da Pessoa" -Papel admin
+```
+- `-Papel`: `admin` (vê tudo), `suprimentos` (comprador) ou `solicitante`. Depois dá para mudar em **Pessoas e acessos**.
+- O script mostra a senha provisória numa linha sozinha. Copie só os caracteres; a pessoa troca no primeiro acesso.
+
+## Ver o app como comprador ou solicitante
+
+Quem é administrador tem, no menu do usuário (a bolinha com as iniciais), a opção **Ver o app como**: Administrador, Comprador ou Solicitante.
+Só muda a tela: o que for feito continua registrado no nome de quem está logado. Uma faixa amarela avisa quando o modo está ligado.
+
 ## Guarde a chave mestra
 
 `.local/chave-mestra.txt` é a chave que cifra tudo. Ela **não** vai para o GitHub (está no `.gitignore`).

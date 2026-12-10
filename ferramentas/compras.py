@@ -464,6 +464,71 @@ def enviar(a):
     print(f"\n{len(arquivos)} arquivos enviados para o ramo '{a.ramo}' de {a.repo}.")
 
 
+# ------------------------------------------------------------------ acesso (cria ou renova o login de alguém, direto no GitHub)
+def _ler_arquivo_gh(base, caminho, ramo, token):
+    st, r = _gh("GET", f"{base}/contents/{caminho}?ref={ramo}", token)
+    if st != 200:
+        sys.exit(f"Não consegui ler {caminho} do GitHub: {st} {r}")
+    return json.loads(base64.b64decode(r["content"])), r["sha"]
+
+
+def _gravar_arquivo_gh(base, caminho, ramo, token, obj, sha, msg):
+    corpo = {"message": msg, "branch": ramo, "sha": sha,
+             "content": base64.b64encode(json.dumps(obj, separators=(",", ":")).encode()).decode()}
+    st, r = _gh("PUT", f"{base}/contents/{caminho}", token, corpo)
+    if st not in (200, 201):
+        sys.exit(f"Não consegui gravar {caminho}: {st} {r}. Rode de novo.")
+
+
+def acesso(a):
+    token = os.environ.get("COMPRAS_TOKEN", "").strip()
+    if not token:
+        sys.exit("Defina a variável de ambiente COMPRAS_TOKEN.")
+    email = a.email.strip().lower()
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        sys.exit("E-mail inválido.")
+    pasta = Path(a.pasta).resolve()
+    k, sal = chave_mestra(pasta)
+    base = f"{a.api}/repos/{a.repo}"
+
+    cad_cifrado, sha_cad = _ler_arquivo_gh(base, "cadastros.json.enc", a.ramo, token)
+    cad = decifrar_json(k, cad_cifrado, aad_arquivo("cadastros.json.enc"))
+    u = next((x for x in cad["usuarios"] if (x.get("email") or "").lower() == email), None)
+    if u is None:
+        if not a.nome:
+            sys.exit("Pessoa nova: informe --nome.")
+        u = {"id": f"u_{secrets.token_hex(4)}", "nome": a.nome, "email": email, "cargo": None, "dep": a.dep}
+        cad["usuarios"].append(u)
+    if a.nome:
+        u["nome"] = a.nome
+    if a.dep:
+        u["dep"] = a.dep
+    if a.papel:
+        u["papel"] = a.papel
+    u.setdefault("papel", "solicitante")
+    u.update(ativo=True, trocar=True)
+
+    senha = senha_aleatoria()
+    h = email_hash(email, sal)
+    chaves, sha_ch = _ler_arquivo_gh(base, "chaves.json", a.ramo, token)
+    chaves[h] = embrulhar(k, senha, h)
+    # primeiro as chaves: se o segundo passo falhar, rodar de novo só refaz
+    _gravar_arquivo_gh(base, "chaves.json", a.ramo, token, chaves, sha_ch, f"Acesso: {u['id']}")
+    _gravar_arquivo_gh(base, "cadastros.json.enc", a.ramo, token,
+                       cifrar_json(k, cad, aad_arquivo("cadastros.json.enc")), sha_cad, f"Acesso: {u['id']}")
+
+    # cópia local em dia (a página leva uma cópia das chaves para quando a rede bloquear o GitHub)
+    dados = pasta / "dados"
+    if dados.exists():
+        (dados / "chaves.json").write_text(json.dumps(chaves, indent=1), encoding="utf-8")
+
+    papel = {"admin": "Administrador", "suprimentos": "Comprador", "solicitante": "Solicitante"}[u["papel"]]
+    print(f"\nLogin pronto: {u['nome']} ({papel})")
+    print(f"E-mail:          {email}")
+    print(f"Senha provisória (copie só os caracteres, sem espaços; é trocada no primeiro acesso):")
+    print(senha)
+
+
 # ------------------------------------------------------------------ servidor de teste (simula a API do GitHub)
 class GitFalso:
     """Um ramo só, com histórico de commits em memória e o estado atual gravado em disco."""
@@ -629,6 +694,16 @@ def main():
         else:
             c.add_argument("--substituir", action="store_true")
         c.set_defaults(f=f)
+
+    ac = sub.add_parser("acesso", help="cria ou renova o login de alguém direto no GitHub (senha provisória nova)")
+    ac.add_argument("--repo", required=True, help="dono/nome do repositório de DADOS")
+    ac.add_argument("--email", required=True)
+    ac.add_argument("--nome")
+    ac.add_argument("--papel", choices=["admin", "suprimentos", "solicitante"])
+    ac.add_argument("--dep")
+    ac.add_argument("--ramo", default="dados")
+    ac.add_argument("--api", default=GITHUB_API)
+    ac.set_defaults(f=acesso)
 
     v = sub.add_parser("conferir", help="confere que os dados e a página estão cifrados")
     v.add_argument("--pagina", default=str(RAIZ / "index.html"))

@@ -105,7 +105,7 @@
     erro.hidden = true;
     const email = form.email.value.trim().toLowerCase();
     try {
-      const rawK = await entrar(email, form.senha.value);
+      const rawK = await entrar(email, form.senha.value.trim());  // copiar do terminal costuma trazer espaços
       form.senha.value = '';
       const aberto = await abrirPacote(rawK);
       sessionStorage.setItem('compras:k', Cripto.b64.para(rawK));

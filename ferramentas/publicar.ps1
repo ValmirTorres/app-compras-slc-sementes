@@ -30,7 +30,7 @@ try {
   if (-not $env:COMPRAS_TOKEN) {
     $seguro = Read-Host 'Cole o token do GitHub e aperte Enter (ele não aparece na tela)' -AsSecureString
     $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($seguro)
-    try { $env:COMPRAS_TOKEN = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr) }
+    try { $env:COMPRAS_TOKEN = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr).Trim() }
     finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
   }
   if (-not $env:COMPRAS_TOKEN) { throw 'Sem token, nada feito.' }

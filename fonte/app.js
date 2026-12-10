@@ -32,7 +32,15 @@ const numSap = (t) => { const d = digitos(t); return d.length >= 6 && d.length <
 const qtdTexto = (s) => `${numero(s.qtd)} ${s.un}${s.emb ? ` de ${s.emb}` : ''}`;
 const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
 
-const App = { usuario: null, rawK: null, cfg: null, flash: [], sujo: false, pendente: false };
+const App = { usuario: null, real: null, rawK: null, cfg: null, flash: [], sujo: false, pendente: false };
+const PAPEIS = { solicitante: 'Solicitante', suprimentos: 'Comprador', admin: 'Administrador' };
+/** Administrador pode ver o app como comprador ou como solicitante (só muda a tela, continua sendo ele). */
+function definirUsuario(u) {
+  App.real = u;
+  let ver = null;
+  try { ver = sessionStorage.getItem('compras:vercomo'); } catch { /* ok */ }
+  App.usuario = u && u.papel === 'admin' && PAPEIS[ver] && ver !== 'admin' ? { ...u, papel: ver } : u;
+}
 const cad = () => Dados.cad();
 const pessoa = (id) => cad().usuarios.find((u) => u.id === id);
 const nomeDe = (id) => pessoa(id)?.nome || '—';
@@ -132,12 +140,16 @@ function layout(corpo) {
       <a class="btn sm light" href="#/nova">+ Nova solicitação</a>
       <details><summary aria-label="Menu do usuário"><span class="av">${esc(iniciais(u.nome))}</span></summary>
         <div class="menu">
-          <div class="who"><b>${esc(u.nome)}</b><div class="tiny muted">${{ solicitante: 'Solicitante', suprimentos: 'Comprador', admin: 'Administrador' }[u.papel]}${u.dep ? ` · ${esc(u.dep)}` : ''}</div></div>
+          <div class="who"><b>${esc(u.nome)}</b><div class="tiny muted">${PAPEIS[App.real.papel]}${u.dep ? ` · ${esc(u.dep)}` : ''}</div></div>
+          ${App.real.papel === 'admin' ? `<div class="vercomo" role="group" aria-label="Ver o app como"><span class="tiny muted">Ver o app como</span>
+            ${['admin', 'suprimentos', 'solicitante'].map((x) => `<button data-click="ver-como" data-papel="${x}" class="${u.papel === x ? 'on' : ''}" aria-pressed="${u.papel === x}">${PAPEIS[x]}</button>`).join('')}</div><hr>` : ''}
           ${comprador() ? '<a href="#/minhas">Minhas solicitações</a>' : ''}
           ${u.papel === 'admin' ? '<a href="#/admin/usuarios">Pessoas e acessos</a><a href="#/admin/cadastros">Cadastros</a>' : ''}
           <a href="#/senha">Trocar senha</a><hr><button data-click="sair">Sair</button>
         </div></details>
     </div></div></header>
+  ${u.papel !== App.real.papel ? `<div class="faixa-vercomo"><div class="wrap"><span>Você está vendo o app como <b>${PAPEIS[u.papel]}</b>. Suas ações continuam sendo registradas no seu nome.</span>
+    <button class="link" data-click="ver-como" data-papel="admin">Voltar a administrador</button></div></div>` : ''}
   <main><div class="wrap">${fl}${corpo}</div></main>`;
 }
 
@@ -1182,15 +1194,15 @@ A['criar-rc'] = async (fd) => {
 };
 
 A['trocar-senha'] = async (fd) => {
-  const nova = fd.get('nova') || '';
+  const nova = (fd.get('nova') || '').trim();
   const ruim = Cripto.problemaSenha(nova, App.usuario.email);
   if (ruim) throw new Error(ruim);
-  if (nova !== fd.get('conf')) throw new Error('As duas senhas não conferem.');
+  if (nova !== (fd.get('conf') || '').trim()) throw new Error('As duas senhas não conferem.');
   const h = await Cripto.emailHash(App.usuario.email, App.cfg.sal);
   const ent = await Cripto.embrulhar(App.rawK, nova, h);
   await Dados.alterarChaves((k) => { k[h] = ent; }, 'Troca de senha');
   await Dados.alterarCad((c) => { const u = c.usuarios.find((x) => x.id === App.usuario.id); if (u) u.trocar = false; }, 'Troca de senha');
-  App.usuario = Dados.cad().usuarios.find((x) => x.id === App.usuario.id) || App.usuario;
+  definirUsuario(Dados.cad().usuarios.find((x) => x.id === App.usuario.id) || App.real);
   flash('Senha salva.');
   ir(comprador() ? '#/compras' : '#/minhas');
 };
@@ -1268,6 +1280,14 @@ function sair(aviso) {
   location.replace(location.pathname);
 }
 C.sair = () => sair();
+C['ver-como'] = (el) => {
+  if (App.real?.papel !== 'admin') return;
+  try { if (el.dataset.papel === 'admin') sessionStorage.removeItem('compras:vercomo'); else sessionStorage.setItem('compras:vercomo', el.dataset.papel); } catch { /* ok */ }
+  definirUsuario(App.real);
+  document.querySelector('.me details[open]')?.removeAttribute('open');
+  ir(comprador() ? '#/compras' : '#/minhas');
+  render();
+};
 C.tentar = () => location.reload();
 C.recarregar = () => render();
 C['add-item'] = () => {
@@ -1428,7 +1448,7 @@ async function iniciarApp() {
     raiz.innerHTML = `<div class="carregando"><h2>Não foi possível carregar os dados</h2><p>${esc(e.message)}</p><button class="btn" data-click="tentar">Tentar de novo</button> <button class="btn" data-click="sair">Sair</button></div>`;
     return;
   }
-  App.usuario = Dados.cad().usuarios.find((u) => u.email === email && u.ativo);
+  definirUsuario(Dados.cad().usuarios.find((u) => u.email === email && u.ativo));
   if (!App.usuario) {
     raiz.innerHTML = `<div class="carregando"><h2>Seu acesso não está ativo</h2><p>Fale com o administrador do app.</p><button class="btn" data-click="sair">Sair</button></div>`;
     return;
@@ -1441,7 +1461,7 @@ async function iniciarApp() {
       if (await Loja.sincronizar()) {
         const eu = Dados.cad().usuarios.find((u) => u.id === App.usuario.id);
         if (!eu || !eu.ativo) { sair('Seu acesso foi encerrado pelo administrador.'); return; }
-        App.usuario = eu;
+        definirUsuario(eu);
         if (App.sujo || document.querySelector('dialog[open]')) { App.pendente = true; atualizarSync(); } else render();
       }
     } catch { /* indicador mostra "Sem conexão" */ }

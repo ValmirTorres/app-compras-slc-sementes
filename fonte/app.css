@@ -439,3 +439,12 @@ table.total tbody tr:has(input:checked) td{background:var(--greenbg)}
 .t-forn{background:transparent;border:1px solid var(--line);color:var(--ink2);font-weight:550}
 table.ant{width:100%;font-size:14px}
 table.ant td a{color:var(--ink);font-weight:600}
+
+/* ---- ver o app como comprador / solicitante ---- */
+.vercomo{display:flex;flex-direction:column;gap:2px;padding:4px 0}
+.vercomo .tiny{padding:4px 12px}
+.vercomo button.on{font-weight:700;color:var(--green2)}
+.vercomo button.on::before{content:'✓ '}
+.faixa-vercomo{background:var(--wheat);color:var(--wheatink);font-size:14px;padding:10px 0}
+.faixa-vercomo .wrap{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.faixa-vercomo .link{color:inherit;font-weight:700;text-decoration:underline}
