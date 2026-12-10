@@ -448,3 +448,41 @@ table.ant td a{color:var(--ink);font-weight:600}
 .faixa-vercomo{background:var(--wheat);color:var(--wheatink);font-size:14px;padding:10px 0}
 .faixa-vercomo .wrap{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 .faixa-vercomo .link{color:inherit;font-weight:700;text-decoration:underline}
+
+/* ---- parâmetros explicados ---- */
+.param{display:grid;grid-template-columns:minmax(0,1fr) 170px;gap:24px;align-items:start;padding:16px 0;border-top:1px solid var(--line)}
+.param:first-of-type{border-top:0;padding-top:0}
+.param .hint{margin:4px 0 0}
+.pin{display:flex;align-items:center;gap:8px}
+.pin input{width:90px}
+.pin span{font-size:14px;color:var(--ink2)}
+@media (max-width:640px){.param{grid-template-columns:1fr;gap:8px}}
+/* ---- importar planilha ---- */
+.importar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin:0 0 18px;padding:14px 16px;border:1px dashed var(--line);border-radius:12px}
+.importar label.btn{cursor:pointer}
+.importar [data-msg-planilha]{flex-basis:100%;margin:0}
+.importar [data-msg-planilha]:empty{display:none}
+.importar ul{margin:8px 0 0 18px}
+.ok-planilha{color:var(--green2)}
+.aviso-planilha{color:var(--wheatink)}
+.erro-planilha{color:var(--red)}
+.imp-sap{margin-top:12px;cursor:pointer}
+.imp-sap.lendo{opacity:.6;pointer-events:none}
+.imp-sap.lendo::after{content:' · lendo…'}
+/* ---- estimado x pedido ---- */
+.dif{display:inline-block;font-size:12px;font-weight:700;padding:1px 8px;border-radius:6px;white-space:nowrap}
+.dif-mais{background:var(--redbg);color:var(--red)}
+.dif-menos{background:var(--greenbg);color:var(--green2)}
+.dif-igual{background:var(--soft);color:var(--ink2)}
+.vped{display:block;margin-top:6px}
+.kpis3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.kpi.flat{padding:0;background:none;border:0;box-shadow:none}
+.kpi .v.sm{font-size:clamp(22px,2.6vw,30px)}
+.kpi .v.mais{color:var(--red)}
+.kpi .v.menos{color:var(--green2)}
+.rank{list-style:none;margin:10px 0 0;padding:0}
+.rank li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;padding:8px 0;border-top:1px solid var(--line)}
+.rank li a{color:var(--ink);font-weight:600;text-decoration:none}
+.rank li .tiny{grid-column:1}
+.rank li .dif{grid-column:2;grid-row:1/3;align-self:center}
+@media (max-width:640px){.kpis3{grid-template-columns:1fr}}

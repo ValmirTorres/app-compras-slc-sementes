@@ -13,11 +13,19 @@ const R = (() => {
   const PARAM_PADRAO = { sla_rc_dias: 5, prazo_tipico_ALTA: 10, prazo_tipico_MEDIA: 25, prazo_tipico_BAIXA: 35,
     nota_minima_sem_comentario: 4 };
   const PARAM_NOME = {
-    sla_rc_dias: 'Prazo para o comprador criar a RC (dias corridos)',
-    prazo_tipico_ALTA: 'Prazo típico de compra, prioridade Alta (dias)',
-    prazo_tipico_MEDIA: 'Prazo típico de compra, prioridade Média (dias)',
-    prazo_tipico_BAIXA: 'Prazo típico de compra, prioridade Baixa (dias)',
-    nota_minima_sem_comentario: 'Notas abaixo deste valor exigem comentário',
+    sla_rc_dias: 'Meta para o comprador criar a RC',
+    prazo_tipico_ALTA: 'Tempo médio de uma compra de prioridade Alta',
+    prazo_tipico_MEDIA: 'Tempo médio de uma compra de prioridade Média',
+    prazo_tipico_BAIXA: 'Tempo médio de uma compra de prioridade Baixa',
+    nota_minima_sem_comentario: 'Avaliação que pede comentário',
+  };
+  /** Explicação de cada parâmetro, mostrada em Cadastros. */
+  const PARAM_AJUDA = {
+    sla_rc_dias: ['dias', 'Dias corridos, contados da abertura da solicitação, para o comprador incluir o item numa RC no SAP. É a base do indicador “RC criada no prazo” do Painel.'],
+    prazo_tipico_ALTA: ['dias', 'Quanto tempo, em média, vai da solicitação até a entrega. O formulário avisa quem pede quando a data desejada é mais curta que isso, e a fila do comprador usa esse tempo para ordenar o que é mais urgente.'],
+    prazo_tipico_MEDIA: ['dias', 'O mesmo, para prioridade Média.'],
+    prazo_tipico_BAIXA: ['dias', 'O mesmo, para prioridade Baixa.'],
+    nota_minima_sem_comentario: ['estrelas', 'Notas abaixo deste número precisam de um comentário. Com 4, as notas 1, 2 e 3 pedem que a pessoa explique o que deu errado; 4 e 5 não.'],
   };
 
   const pad = (n) => String(n).padStart(2, '0');
@@ -164,7 +172,7 @@ const R = (() => {
     return null;
   }
 
-  return { ETAPAS, NOME, PRIO, PESO, RECEB, NIVEIS, PARAM_PADRAO, PARAM_NOME, hoje, agora, dia, dias, somar, param, prazos,
+  return { ETAPAS, NOME, PRIO, PESO, RECEB, NIVEIS, PARAM_PADRAO, PARAM_NOME, PARAM_AJUDA, hoje, agora, dia, dias, somar, param, prazos,
     comprador, etapaItem, etapaBase, status, aberta, livre, prazo, urgencia, ordemUrgencia, precisaJustificar, problema,
     avaliacaoPendente, valor, progresso, proximoPasso, rcNoSla, medianas, podeVer, podeEditar, podeCancelar, podeReceber,
     podeAvaliar, podeResponder, travada, precisaDeMim };

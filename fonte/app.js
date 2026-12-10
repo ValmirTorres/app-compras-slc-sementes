@@ -282,6 +282,9 @@ function paginaForm(s, base) {
     ${s ? `<input type="hidden" name="sid" value="${s.id}">` : ''}
     <section class="card step"><h2><i>1</i>O que comprar</h2>
       <p class="hint">${s ? 'Para pedir outro item, abra uma nova solicitação.' : 'Precisa de mais de uma coisa? Adicione outros itens: cada um vira uma solicitação e é acompanhado separadamente.'}</p>
+      ${s ? '' : `<div class="importar"><label class="btn sm">Importar itens de uma planilha<input type="file" accept=".xlsx,.csv,.txt" data-planilha-itens hidden></label>
+        <button type="button" class="link small" data-click="modelo-itens">Baixar o modelo</button><span class="tiny muted">Uma linha por item; cada item vira uma solicitação.</span>
+        <p class="hint" data-msg-planilha role="status"></p></div>`}
       ${frequentes.length ? `<div class="chips"><span class="tiny muted">Pedir de novo:</span>${frequentes.map((x) => `<button type="button" class="chip" data-click="usar-sugestao" data-k="${esc(x.k)}">${esc(x.titulo)}</button>`).join('')}</div>` : ''}
       <div id="itens">${itemForm(0, s || (base ? { ...base, id: undefined } : {}), trav)}</div>
       ${s ? '' : '<button type="button" class="btn" data-click="add-item" style="margin-top:16px">+ Outro item</button>'}
@@ -472,7 +475,7 @@ PAGINAS.s = ([sid]) => {
           <button class="btn ${pri}">Juntar numa RC</button></form>`;
       }
       case 'rc': return `<form data-acao="rc-direto" class="stack-sm">${H()}<div class="grid2"><div><label class="f">Nº da RC</label><input type="text" inputmode="numeric" name="numero" value="${esc(s.rc)}" placeholder="10489446" autocomplete="off"></div><div><label class="f">Criada em</label><input type="date" name="data" value="${s.data_rc || R.hoje()}" max="${R.hoje()}"></div></div><button class="btn ${pri}">Salvar RC</button><p class="hint">Para juntar com pedidos de outras pessoas, use “Juntar numa RC”.</p></form>`;
-      case 'oc': return `<form data-acao="oc" class="stack-sm">${H()}<div class="grid2"><div><label class="f">Nº do pedido (OC)</label><input type="text" inputmode="numeric" name="numero" value="${esc(s.oc)}" placeholder="4500850346" autocomplete="off"></div><div><label class="f">Emitido em</label><input type="date" name="data" value="${s.data_oc || R.hoje()}" max="${R.hoje()}"></div></div><div><label class="f">Fornecedor</label><input type="text" name="forn" value="${esc(s.forn)}"></div><div><label class="f">Previsão de entrega</label><input type="date" name="prev" value="${esc(s.prev)}"></div><button class="btn ${pri}">Salvar pedido</button></form>`;
+      case 'oc': return `<form data-acao="oc" class="stack-sm">${H()}<div class="grid2"><div><label class="f">Nº do pedido (OC)</label><input type="text" inputmode="numeric" name="numero" value="${esc(s.oc)}" placeholder="4500850346" autocomplete="off"></div><div><label class="f">Emitido em</label><input type="date" name="data" value="${s.data_oc || R.hoje()}" max="${R.hoje()}"></div></div><div><label class="f">Fornecedor</label><input type="text" name="forn" value="${esc(s.forn)}"></div><div class="grid2"><div><label class="f">Previsão de entrega</label><input type="date" name="prev" value="${esc(s.prev)}"></div><div><label class="f">Valor total do pedido</label><input type="text" inputmode="decimal" name="valor_oc" value="${s.oc_valor != null && (s.oc_moeda || 'BRL') === 'BRL' ? esc(numero(s.oc_valor)) : ''}" placeholder="R$ (opcional)" autocomplete="off"></div></div><p class="hint" style="margin:0">O valor também pode vir do relatório de pedidos do SAP, em Compras.</p><button class="btn ${pri}">Salvar pedido</button></form>`;
       case 'previsao': return `<form data-acao="previsao" class="stack-sm">${H()}<div><label class="f">Nova previsão de entrega</label><input type="date" name="prev" value="${esc(s.prev)}"></div><button class="btn ${pri}">Salvar previsão</button></form>`;
       case 'atraso': return `<form data-acao="atraso" class="stack-sm">${H()}<select name="motivo" aria-label="Motivo do atraso"><option value="">Escolha o motivo</option>${opcoes(c.motivos.filter((m) => m.ativo !== false), s.atraso_motivo, (m) => m.nome, (m) => m.nome)}</select><textarea name="texto" rows="2" placeholder="Detalhes (opcional)" aria-label="Detalhes">${esc(s.atraso_txt)}</textarea><button class="btn ${pri}">Salvar justificativa</button></form>`;
       case 'imob': return `<form data-acao="imob" class="stack-sm">${H()}<input type="text" name="numero" value="${esc(s.imob)}" placeholder="Nº do imobilizado ou ordem de investimento" aria-label="Número do imobilizado"><button class="btn">Salvar</button></form>`;
@@ -535,7 +538,7 @@ PAGINAS.s = ([sid]) => {
       <div><div class="nome">${esc(s.titulo)}</div>
         <div class="spec">${esc(qtdTexto(s))}${s.marca ? ` · ${esc(s.marca)}` : ''}${s.sap ? ` · SAP ${esc(s.sap)}` : ''}${urlSegura(s.link) ? ` · <a href="${esc(urlSegura(s.link))}" target="_blank" rel="noopener noreferrer">referência</a>` : ''}</div>
         ${s.desc ? `<div class="spec">${esc(s.desc)}</div>` : ''}</div>
-      <div class="val">${s.preco != null ? `<b>${moeda(R.valor(s))}</b><span class="tiny muted num">${moeda(s.preco)} / ${esc(s.un)}</span>` : '<span class="tiny muted">Sem preço</span>'}</div>
+      <div class="val">${s.preco != null ? `<b>${moeda(R.valor(s))}</b><span class="tiny muted num">${s.oc_valor != null ? 'estimado · ' : ''}${moeda(s.preco)} / ${esc(s.un)}</span>` : '<span class="tiny muted">Sem preço estimado</span>'}${valorPedidoHtml(s)}</div>
       <div class="trk">${trk}</div></li></ul></section>
     <section class="card pad"><h2 style="margin-bottom:20px">Sobre a solicitação</h2><dl class="kv">
       <dt>Por que comprar</dt><dd>${esc(s.just)}</dd>
@@ -713,7 +716,8 @@ PAGINAS.compras = (_, q) => {
   aoRenderizar(prepararLote);
   const noHist = q.q ? filtrar(Dados.todas().filter((s) => !R.aberta(s)), { q: q.q }).length : 0;
   if (noHist) corpo += `<p class="muted small" style="margin-top:20px">Também há <a href="${link('/historico', { q: q.q })}">${plural(noHist, 'solicitação concluída', 'solicitações concluídas')} com “${esc(q.q)}”</a> no histórico.</p>`;
-  return `<div class="head"><div><h1>Compras</h1><p class="muted">${ABAS[aba][1]}</p></div>
+  return `<div class="head"><div><h1>Compras</h1><p class="muted">${ABAS[aba][1]}</p>
+    <label class="btn sm imp-sap" title="Relatório de pedidos do SAP (ME2N) em .xlsx: lança o pedido e o valor comprado em cada solicitação">Importar pedidos do SAP<input type="file" accept=".xlsx,.csv,.txt" data-relatorio-sap hidden></label></div>
     <form class="filters" data-busca="compras" role="search"><input type="hidden" name="aba" value="${aba}">${foco ? `<input type="hidden" name="foco" value="${foco}">` : ''}
       <input type="search" name="q" value="${esc(q.q || '')}" placeholder="Buscar item, pessoa, RC ou pedido" aria-label="Buscar">
       <select name="centro" aria-label="Destino" data-auto><option value="">Todos os destinos</option>${opcoes(centrosUsados, q.centro)}</select>
@@ -870,6 +874,7 @@ PAGINAS.painel = (_, q) => {
     <div class="card kpi"><div class="l">Entregue no prazo</div><div class="v">${pct(ent.filter((x) => x === 'entregue_no_prazo').length, ent.length)}</div><div class="s">na data pedida · ${ent.length} entregas com data</div></div>
     <div class="card kpi"><div class="l">Nota das compras</div><div class="v">${notas.length ? (notas.reduce((a, b) => a + b, 0) / notas.length).toFixed(1).replace('.', ',') : '—'}</div><div class="s">${notas.length} avaliações, de 1 a 5</div></div>
   </div>
+  ${secaoValores(lista)}
   <section class="card pad sect"><h2>Onde o tempo vai</h2><p class="muted small" style="margin-top:6px">Dias em cada trecho, mediana das solicitações do período.</p>
     ${rc != null || oc != null || en != null ? `<div class="flow" role="img" aria-label="Abertura até RC ${rc} dias, RC até pedido ${oc} dias, pedido até entrega ${en} dias">${[[rc, 'f1'], [oc, 'f2'], [en, 'f3']].filter(([v]) => v != null).map(([v, k]) => `<div class="${k}" style="flex:${Math.max(v, 1)}">${v} d</div>`).join('')}</div>
     <div class="flowleg"><div><i style="background:#718c91"></i><b>Abertura → RC</b><span class="muted">${et.rc[1]} medições</span></div><div><i style="background:#6a8479"></i><b>RC → pedido</b><span class="muted">${et.oc[1]} medições</span></div><div><i style="background:#527345"></i><b>Pedido → entrega</b><span class="muted">${et.entrega[1]} medições</span></div></div>`
@@ -903,9 +908,10 @@ PAGINAS.admin = ([qual]) => {
       <tr>${campos.map(([k, n]) => `<td>${k === 'grupo' ? `<select name="novo-${k}">${opcoes(['Contagem', 'Embalagem', 'Medida', 'Serviço'], 'Contagem')}</select>` : `<input type="text" name="novo-${k}" placeholder="Novo: ${n.toLowerCase()}">`}</td>`).join('')}<td></td></tr>
       </tbody></table></div><button class="btn" style="margin-top:14px">Salvar ${titulo.toLowerCase()}</button></form></section>`;
     return `<div class="head"><div><h1>Cadastros</h1><p class="muted">Desative em vez de apagar: o histórico continua mostrando o nome.</p></div></div>
-      <section class="card pad"><h2 style="margin-bottom:14px">Parâmetros</h2><form data-acao="param-salvar" class="stack-sm">
-        ${Object.keys(R.PARAM_PADRAO).map((k) => `<div class="grid2" style="align-items:center"><label class="f" for="p-${k}" style="margin:0">${R.PARAM_NOME[k]}</label><input type="number" min="1" id="p-${k}" name="${k}" value="${R.param(c, k)}"></div>`).join('')}
-        <button class="btn">Salvar parâmetros</button></form></section>
+      <section class="card pad"><h2>Prazos e regras</h2><p class="muted small" style="margin:6px 0 18px">Valem para todo mundo assim que você salvar.</p><form data-acao="param-salvar">
+        ${Object.keys(R.PARAM_PADRAO).map((k) => `<div class="param"><div><label class="f" for="p-${k}">${R.PARAM_NOME[k]}</label><p class="hint">${R.PARAM_AJUDA[k][1]}</p></div>
+          <div class="pin"><input type="number" min="1" ${k === 'nota_minima_sem_comentario' ? 'max="5"' : ''} id="p-${k}" name="${k}" value="${R.param(c, k)}"><span>${R.PARAM_AJUDA[k][0]}</span></div></div>`).join('')}
+        <button class="btn" style="margin-top:18px">Salvar</button></form></section>
       ${lista('Centros', 'centros', c.centros, [['codigo', 'Código'], ['descricao', 'Descrição']])}
       ${lista('Departamentos', 'departamentos', c.departamentos, [['nome', 'Nome']])}
       ${lista('Unidades', 'unidades', c.unidades, [['sigla', 'Sigla'], ['nome', 'Nome'], ['grupo', 'Grupo']])}
@@ -1113,7 +1119,11 @@ A.oc = async (fd, form) => {
   if (!num) throw new Error('Número do pedido inválido: use de 6 a 12 dígitos.');
   const forn = (fd.get('forn') || '').trim() || null;
   const prev = fd.get('prev') || null;
+  const valor = (fd.get('valor_oc') || '').trim() ? lerNum(fd.get('valor_oc')) : null;
+  if (valor != null && !(valor >= 0)) throw new Error('Valor do pedido inválido.');
+  if (valor != null && ids.length > 1) throw new Error('O valor do pedido vale para uma linha só. Lance o valor em cada solicitação ou importe o relatório do SAP.');
   await Dados.alterarVarias(ids, (s) => {
+    if (valor != null) { s.oc_valor = valor; s.oc_moeda = 'BRL'; s.oc_qtd = s.qtd; }
     s.oc = num; s.data_oc = fd.get('data') || R.hoje(); if (forn) s.forn = forn; if (prev) s.prev = prev;
     reg(s, `Pedido (OC) ${num} emitido pelo Suprimentos${forn ? `. Fornecedor: ${forn}` : ''}${prev ? `. Previsão: ${dataCurta(prev)}` : ''}.`);
   }, `Pedido ${num}`);
@@ -1378,7 +1388,9 @@ C.exportar = () => {
   const lista = filtrar(Dados.todas().filter((s) => !R.aberta(s)), q);
   const col = [['Solicitação', (s) => s.cod], ['Aberta em', (s) => dataHora(s.criado)], ['Solicitante', (s) => nomeDe(s.por)], ['Departamento', (s) => s.dep],
     ['Centro', (s) => s.centro], ['Categoria', (s) => s.cat], ['Prioridade', (s) => R.PRIO[s.prio]], ['Item', (s) => s.titulo], ['Quantidade', (s) => numero(s.qtd)],
-    ['Unidade', (s) => s.un], ['Embalagem', (s) => s.emb], ['Preço unitário', (s) => (s.preco != null ? numero(s.preco) : '')], ['Valor', (s) => (R.valor(s) != null ? numero(R.valor(s)) : '')],
+    ['Unidade', (s) => s.un], ['Embalagem', (s) => s.emb], ['Preço unitário', (s) => (s.preco != null ? numero(s.preco) : '')], ['Valor estimado', (s) => (R.valor(s) != null ? numero(R.valor(s)) : '')],
+    ['Valor do pedido', (s) => (s.oc_valor != null ? numero(s.oc_valor) : '')], ['Moeda do pedido', (s) => (s.oc_valor != null ? s.oc_moeda || 'BRL' : '')],
+    ['Diferença pedido x estimado', (s) => (difPedido(s) ? numero(difPedido(s).dif) : '')],
     ['Precisa até', (s) => dataHora(s.precisa)], ['RC', (s) => s.rc], ['Item RC', (s) => s.item_rc], ['Pedido', (s) => s.oc], ['Fornecedor', (s) => s.forn],
     ['Recebido em', (s) => dataHora(s.data_rec)], ['Status', (s) => R.NOME[R.status(s)]], ['Prazo', (s) => R.prazo(s).texto], ['Motivo do atraso', (s) => s.atraso_motivo],
     ['Nota', (s) => s.nota], ['Para quem', (s) => s.para], ['Cobrar em', (s) => s.cobrar], ['Fornecedor sugerido', (s) => s.forn_sug], ['Origem', (s) => s.origem]];
@@ -1477,4 +1489,3 @@ async function iniciarApp() {
     if (Date.now() - ativo > (App.cfg.inatividade || 30) * 60000) sair('Você saiu por inatividade. Entre de novo.');
   }, 30000);
 }
-iniciarApp();

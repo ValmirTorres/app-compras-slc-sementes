@@ -337,7 +337,7 @@ def construir(a):
         print("Usando o token que já estava na página atual.")
     if not token:
         sys.exit("Defina a variável de ambiente COMPRAS_TOKEN com o token do GitHub (só para esta janela do terminal).")
-    js = "\n".join((FONTE / f).read_text(encoding="utf-8") for f in ("armazenamento.js", "regras.js", "app.js"))
+    js = "\n".join((FONTE / f).read_text(encoding="utf-8") for f in ("armazenamento.js", "regras.js", "planilhas.js", "app.js", "importacoes.js", "inicio.js"))
     pacote = cifrar_json(k, {"js": js, "config": {"token": token}}, AAD_PACOTE)
     publico = {"repo": a.repo, "ramo": a.ramo, "api": a.api, "raw": a.raw, "sal": sal, "inatividade": INATIVIDADE_MIN}
     arq_chaves = pasta / "dados" / "chaves.json"

@@ -82,6 +82,20 @@ powershell -ExecutionPolicy Bypass -File .\ferramentas\acesso.ps1 -RepoDados DON
 Quem é administrador tem, no menu do usuário (a bolinha com as iniciais), a opção **Ver o app como**: Administrador, Comprador ou Solicitante.
 Só muda a tela: o que for feito continua registrado no nome de quem está logado. Uma faixa amarela avisa quando o modo está ligado.
 
+## Planilhas
+
+**Solicitante: vários itens de uma vez.** Em *Nova solicitação*, use **Importar itens de uma planilha** (.xlsx ou .csv). **Baixar o modelo** traz as colunas: item, quantidade, unidade, conteúdo da embalagem, preço estimado, especificação, marca, código SAP e link. Cada linha vira um item do formulário; ao enviar, cada item vira uma solicitação. Até 100 itens por vez. Unidades que o app não conhece, quantidades vazias e links inválidos aparecem como aviso para corrigir antes de enviar.
+
+**Comprador: relatório de pedidos do SAP.** Em *Compras*, use **Importar pedidos do SAP** com a lista de pedidos exportada do SAP (ME2N) em .xlsx. O app:
+- liga cada linha à solicitação pelo número da RC e do item da RC;
+- lança o número do pedido, a data, o fornecedor e o valor do pedido (quantidade × preço líquido ÷ unidade de preço);
+- ignora linhas eliminadas no SAP e linhas sem RC; divisões de remessa do mesmo item não são somadas duas vezes;
+- mostra tudo numa tela de conferência antes de gravar.
+
+O valor do pedido aparece no detalhe da solicitação ao lado do valor estimado, com a diferença, e o **Painel** mostra o total estimado nas RCs, o total dos pedidos e os maiores aumentos e economias. Pedidos em outra moeda ficam fora da comparação. O valor também pode ser lançado à mão no formulário do pedido.
+
+O relatório é lido no navegador: ele não é enviado a lugar nenhum, só o resultado vai para os dados cifrados.
+
 ## Guarde a chave mestra
 
 `.local/chave-mestra.txt` é a chave que cifra tudo. Ela **não** vai para o GitHub (está no `.gitignore`).
@@ -157,6 +171,9 @@ Para facilitar o dia a dia:
 - `fonte/armazenamento.js`: o GitHub como banco de dados (leitura incremental, gravação com reaplicação em conflito).
 - `fonte/regras.js`: status, prazos, urgência e permissões.
 - `fonte/app.js`: telas do solicitante, do comprador, painel, histórico e administração.
+- `fonte/planilhas.js`: leitura de .xlsx e .csv no navegador, sem bibliotecas.
+- `fonte/importacoes.js`: importação de itens e do relatório de pedidos do SAP; estimado x pedido.
+- `fonte/inicio.js`: inicia o app depois que todo o código foi carregado.
 - `fonte/app.css`: identidade visual SLC Sementes, com tema claro e escuro.
 - `ferramentas/compras.py`: migração, base fictícia, construção, envio, conferência e servidor de teste.
 - `ferramentas/demo.py`: gerador da base fictícia.
