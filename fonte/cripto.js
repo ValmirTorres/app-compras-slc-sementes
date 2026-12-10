@@ -1,12 +1,16 @@
-/* Criptografia no navegador (WebCrypto).
-   - Chave mestra K (AES-256-GCM, 32 bytes): cifra a página e todos os dados.
+/* Criptografia no navegador (WebCrypto). Mesmo formato de ferramentas/compras.py.
+   - Chave mestra K (AES-256-GCM, 32 bytes aleatórios): cifra a página e todos os dados.
    - Cada pessoa tem a própria senha; K fica "embrulhada" com uma chave derivada da senha
-     (PBKDF2-SHA256, 600.000 iterações). No repositório só ficam textos cifrados.
-   - Formato cifrado: {"v":1,"iv":base64,"ct":base64}; o conteúdo é JSON comprimido (gzip). */
+     (PBKDF2-SHA256, 600.000 iterações, sal aleatório por pessoa). Ninguém guarda senha.
+   - Todo texto cifrado é amarrado ao lugar onde está (dado associado do AES-GCM): um arquivo
+     copiado para outro caminho não abre, então ninguém troca um dado pelo outro sem ser notado.
+   - O e-mail aparece só como hash com um sal próprio desta instalação.
+   - Formato: {"v":2,"iv":base64,"ct":base64}; o conteúdo é JSON comprimido (gzip). */
 const Cripto = (() => {
   const te = new TextEncoder();
   const td = new TextDecoder();
   const ITER = 600000;
+  const V = 2;
 
   const b64 = {
     para(u8) {
@@ -26,8 +30,15 @@ const Cripto = (() => {
     const h = new Uint8Array(await crypto.subtle.digest('SHA-256', te.encode(txt)));
     return [...h].map((b) => b.toString(16).padStart(2, '0')).join('');
   }
+  const normEmail = (email) => String(email || '').trim().toLowerCase();
+  const emailHash = (email, sal) => sha256hex(`${sal}:${normEmail(email)}`);
 
-  const emailHash = (email) => sha256hex(String(email || '').trim().toLowerCase());
+  // dados associados: amarram cada texto cifrado ao seu lugar
+  const aad = {
+    arquivo: (caminho) => `compras/v${V}/arquivo/${caminho}`,
+    pacote: () => `compras/v${V}/pacote`,
+    chave: (h) => `compras/v${V}/chave/${h}`,
+  };
 
   async function kek(senha, salt, iter) {
     const base = await crypto.subtle.importKey('raw', te.encode(senha), 'PBKDF2', false, ['deriveKey']);
@@ -35,6 +46,7 @@ const Cripto = (() => {
       { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
   }
 
+  // a chave mestra vira um objeto não exportável: o código do app não consegue lê-la de volta
   const chave = (raw) => crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
 
   async function fluxo(u8, transf) {
@@ -43,35 +55,55 @@ const Cripto = (() => {
   const gz = (u8) => fluxo(u8, new CompressionStream('gzip'));
   const gunz = (u8) => fluxo(u8, new DecompressionStream('gzip'));
 
-  async function cifrar(k, u8) {
+  function alg(iv, ad) {
+    return ad ? { name: 'AES-GCM', iv, additionalData: te.encode(ad) } : { name: 'AES-GCM', iv };
+  }
+  async function cifrar(k, u8, ad) {
     const iv = crypto.getRandomValues(new Uint8Array(12));
-    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, k, u8));
-    return { v: 1, iv: b64.para(iv), ct: b64.para(ct) };
+    const ct = new Uint8Array(await crypto.subtle.encrypt(alg(iv, ad), k, u8));
+    return { v: V, iv: b64.para(iv), ct: b64.para(ct) };
   }
-  async function decifrar(k, obj) {
-    return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64.de(obj.iv) }, k, b64.de(obj.ct)));
+  async function decifrar(k, obj, ad) {
+    if (!obj || obj.v !== V) throw new Error('Formato de dado desconhecido.');
+    return new Uint8Array(await crypto.subtle.decrypt(alg(b64.de(obj.iv), ad), k, b64.de(obj.ct)));
   }
-  const cifrarJSON = async (k, dado) => cifrar(k, await gz(te.encode(JSON.stringify(dado))));
-  const decifrarJSON = async (k, obj) => JSON.parse(td.decode(await gunz(await decifrar(k, obj))));
+  const cifrarJSON = async (k, dado, ad) => cifrar(k, await gz(te.encode(JSON.stringify(dado))), ad);
+  const decifrarJSON = async (k, obj, ad) => JSON.parse(td.decode(await gunz(await decifrar(k, obj, ad))));
 
   /** Abre a chave mestra com a senha da pessoa. Lança erro se a senha estiver errada. */
-  async function abrir(entrada, senha) {
+  async function abrir(entrada, senha, h) {
     const k = await kek(senha, b64.de(entrada.salt), entrada.iter || ITER);
-    return decifrar(k, { iv: entrada.iv, ct: entrada.w });
+    return decifrar(k, { v: V, iv: entrada.iv, ct: entrada.w }, aad.chave(h));
   }
   /** Embrulha a chave mestra com uma senha (para dar acesso ou trocar senha). */
-  async function embrulhar(rawK, senha) {
+  async function embrulhar(rawK, senha, h) {
     const salt = crypto.getRandomValues(new Uint8Array(16));
-    const c = await cifrar(await kek(senha, salt, ITER), rawK);
+    const c = await cifrar(await kek(senha, salt, ITER), rawK, aad.chave(h));
     return { salt: b64.para(salt), iter: ITER, iv: c.iv, w: c.ct };
   }
 
   function senhaAleatoria() {
     const letras = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-    const r = crypto.getRandomValues(new Uint8Array(14));
-    return [...r].map((n) => letras[n % letras.length]).join('').replace(/(.{4})(.{4})(.{6})/, '$1-$2-$3');
+    const r = new Uint32Array(16);
+    crypto.getRandomValues(r);
+    const s = [...r].map((n) => letras[n % letras.length]).join('');
+    return `${s.slice(0, 4)}-${s.slice(4, 8)}-${s.slice(8, 12)}-${s.slice(12)}`;
   }
 
-  return { b64, te, td, sha256hex, emailHash, chave, gz, gunz, cifrar, decifrar, cifrarJSON, decifrarJSON, abrir,
-    embrulhar, senhaAleatoria, ITER };
+  const COMUNS = ['123456', 'senha', 'password', 'qwerty', 'abc123', 'slc', 'sementes', 'agricola', 'compras', 'brasil', 'admin', 'mudar'];
+  /** Regras de senha: devolve o problema, ou null se estiver boa. */
+  function problemaSenha(senha, email) {
+    const s = String(senha || '');
+    const baixa = s.toLowerCase();
+    const usuario = normEmail(email).split('@')[0];
+    if (s.length < 12) return 'Use pelo menos 12 caracteres. Uma frase curta é fácil de lembrar e difícil de adivinhar.';
+    if (new Set(s).size < 5) return 'A senha repete muitos caracteres. Misture mais.';
+    if (usuario.length >= 3 && baixa.includes(usuario)) return 'A senha não pode conter o seu e-mail.';
+    const semComuns = COMUNS.reduce((t, c) => t.split(c).join(''), baixa.replace(/[\d\W_]+/g, ''));
+    if (semComuns.length < 6) return 'A senha é parecida demais com senhas comuns (nome da empresa, “senha”, sequências).';
+    return null;
+  }
+
+  return { V, b64, te, td, sha256hex, emailHash, aad, chave, gz, gunz, cifrar, decifrar, cifrarJSON, decifrarJSON, abrir,
+    embrulhar, senhaAleatoria, problemaSenha, ITER };
 })();

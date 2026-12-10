@@ -423,3 +423,19 @@ table.total tbody tr:has(input:checked) td{background:var(--greenbg)}
 .login .aviso-cripto svg{flex:none;margin-top:2px}
 .login .erro-login{min-height:0}
 @media(max-width:800px){.sync{display:none}}
+
+/* ---- campos consolidados da lista e sugestões ---- */
+.grid2 .full{grid-column:1/-1}
+.sugwrap{position:relative}
+.sugere{position:absolute;z-index:20;left:0;right:0;top:calc(100% + 4px);background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 32px rgb(0 0 0 / .14);overflow:hidden;max-height:340px;overflow-y:auto}
+.sugere button{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;text-align:left;padding:10px 12px;border:0;border-top:1px solid var(--line);background:none;color:var(--ink);font:inherit;cursor:pointer}
+.sugere button:hover,.sugere button:focus{background:var(--greenbg);outline:none}
+.chips{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 18px}
+.chip{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:999px;padding:5px 12px;font:600 13px/1.2 var(--font);cursor:pointer}
+.chip:hover{border-color:var(--leaf);background:var(--greenbg)}
+.sol .nums{font-size:13px;color:var(--ink2)}
+.t-cc{background:var(--bluebg);color:var(--ink)}
+.t-para{background:var(--greenbg);color:var(--green2)}
+.t-forn{background:transparent;border:1px solid var(--line);color:var(--ink2);font-weight:550}
+table.ant{width:100%;font-size:14px}
+table.ant td a{color:var(--ink);font-weight:600}

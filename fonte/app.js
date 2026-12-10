@@ -41,7 +41,43 @@ const centroDe = (cod) => cad().centros.find((c) => c.codigo === cod);
 const rotuloCentro = (cod) => { const c = centroDe(cod); return c?.descricao ? `${cod} · ${c.descricao}` : cod; };
 const comprador = () => R.comprador(App.usuario);
 const prazosAtuais = () => R.prazos(cad());
-const textoBusca = (s) => [s.titulo, s.cod, s.rc, s.oc, s.forn, s.desc, s.marca, nomeDe(s.por)].join(' ').toLowerCase();
+const textoBusca = (s) => [s.titulo, s.cod, s.rc, s.oc, s.forn, s.forn_sug, s.desc, s.marca, s.sap, s.para, s.cobrar, nomeDe(s.por)].join(' ').toLowerCase();
+/** Só links http(s): um link "javascript:" gravado por alguém mal-intencionado não vira clique perigoso. */
+const urlSegura = (u) => (/^https?:\/\/[^\s"'<>]+$/i.test(String(u || '').trim()) ? String(u).trim() : null);
+const norm = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9µ]+/g, ' ').trim();
+
+/** Catálogo do que já foi pedido: um registro por item (o mais recente), com quantas vezes saiu. */
+let _catalogo = { versao: -1, mapa: new Map() };
+function catalogo() {
+  if (_catalogo.versao === Loja.versao()) return _catalogo.mapa;
+  const mapa = new Map();
+  const lista = Dados.todas().filter((s) => !s.cancelada).sort((a, b) => a.criado.localeCompare(b.criado));
+  for (const s of lista) {
+    const k = norm(s.titulo);
+    if (!k) continue;
+    const x = mapa.get(k) || { k, vezes: 0, minhas: 0 };
+    x.vezes++;
+    if (s.por === App.usuario.id) x.minhas++;
+    Object.assign(x, { titulo: s.titulo, un: s.un, emb: s.emb, marca: s.marca || x.marca, sap: s.sap || x.sap, desc: s.desc || x.desc,
+      preco: s.preco ?? x.preco, forn: s.forn || x.forn, quando: R.dia(s.criado) });
+    mapa.set(k, x);
+  }
+  _catalogo = { versao: Loja.versao(), mapa };
+  return mapa;
+}
+function buscarCatalogo(txt, max = 5) {
+  const palavras = norm(txt).split(' ').filter((w) => w.length > 1);
+  if (!palavras.length) return [];
+  return [...catalogo().values()].filter((x) => palavras.every((w) => x.k.includes(w)))
+    .sort((a, b) => b.minhas - a.minhas || b.vezes - a.vezes || b.quando.localeCompare(a.quando)).slice(0, max);
+}
+/** Compras anteriores do mesmo item (mesmo nome ou mesmo código SAP), mais recentes primeiro. */
+function comprasAnteriores(s, max = 5) {
+  const k = norm(s.titulo);
+  return Dados.todas().filter((x) => x.id !== s.id && !x.cancelada && R.podeVer(App.usuario, x)
+    && (norm(x.titulo) === k || (s.sap && x.sap === s.sap)) && x.criado < s.criado)
+    .sort((a, b) => b.criado.localeCompare(a.criado)).slice(0, max);
+}
 
 function reg(s, txt, tipo = 'evento') {
   (s.hist ||= []).push({ em: R.agora(), por: App.usuario.id, tipo, txt });
@@ -149,6 +185,8 @@ function cartao(s, acao) {
     <div><div class="t">${esc(s.titulo)}</div><div class="meta">${esc(s.cod)} · aberta em ${dataCurta(s.criado)}</div></div>
     ${acao ? `<span class="acao">${acao}</span>` : ''}
     <div><div class="etapa" style="margin:0 0 8px">${R.NOME[st]}</div>${track(s, { mini: true })}</div>
+    ${s.rc || s.oc || s.para ? `<div class="nums">${[s.para && `Para ${esc(s.para)}`, s.rc && `RC <b class="num">${esc(s.rc)}</b>`, s.oc && `Pedido <b class="num">${esc(s.oc)}</b>`,
+      s.prev && R.etapaItem(s) === 'oc' && `chega ~${dataCurta(s.prev)}`].filter(Boolean).join(' · ')}</div>` : ''}
     <div class="rod"><span>Precisa até <b class="num">${dataCurta(s.precisa)}</b></span><span>${chipPrazo(s)} ${alta(s)}</span></div>
   </a>`;
 }
@@ -189,8 +227,9 @@ function itemForm(n, s = {}, travado = false) {
   const det = s.desc || s.marca || s.sap || s.link;
   return `<div class="it" data-item>
     <div class="ihead"><b data-num>Item</b>${travado ? '<span class="tiny muted">Já tem RC: só o comprador altera</span>' : '<button type="button" class="link warn small" data-click="remover-item">Remover</button>'}</div>
-    <div><label class="f" for="${p}titulo">O que você precisa? <span class="req">*</span></label>
-      <input type="text" id="${p}titulo" name="${p}titulo" value="${esc(s.titulo)}" maxlength="160" placeholder="Ex.: Luva nitrílica tamanho M" ${ro}></div>
+    <div class="sugwrap"><label class="f" for="${p}titulo">O que você precisa? <span class="req">*</span></label>
+      <input type="text" id="${p}titulo" name="${p}titulo" value="${esc(s.titulo)}" maxlength="160" placeholder="Ex.: Luva nitrílica tamanho M" autocomplete="off" data-titulo ${ro}>
+      <div class="sugere" data-sugere hidden role="listbox" aria-label="Itens já pedidos antes"></div></div>
     <div class="irow">
       <div><label class="f" for="${p}qtd">Quantidade <span class="req">*</span></label>
         <input type="text" inputmode="decimal" id="${p}qtd" name="${p}qtd" value="${esc(numero(s.qtd))}" data-qtd autocomplete="off" ${ro}></div>
@@ -203,7 +242,7 @@ function itemForm(n, s = {}, travado = false) {
         <input type="text" inputmode="decimal" id="${p}preco" name="${p}preco" value="${s.preco != null ? esc(numero(s.preco)) : ''}" placeholder="R$ aproximado" data-preco autocomplete="off" ${s.id && s.preco == null ? 'disabled' : ''} ${ro}>
         <label class="check small" style="margin-top:4px"><input type="checkbox" name="${p}sem_preco" value="1" data-sem-preco ${s.id && s.preco == null ? 'checked' : ''} ${travado ? 'disabled' : ''}> Não sei</label></div>
     </div>
-    <details class="idet" ${det ? 'open' : ''}><summary>+ Especificação, marca, código SAP, foto ou link</summary>
+    <details class="idet" ${det ? 'open' : ''}><summary>+ Especificação, marca, código SAP, link ou foto</summary>
       <div style="margin-top:16px"><label class="f" for="${p}desc">Especificação</label>
         <textarea id="${p}desc" name="${p}desc" rows="2" placeholder="Medidas, material, cor… quanto mais detalhe, mais rápido o comprador acha o item certo." ${ro}>${esc(s.desc)}</textarea></div>
       <div class="grid2">
@@ -218,7 +257,10 @@ function itemForm(n, s = {}, travado = false) {
 
 function paginaForm(s, base) {
   const c = cad();
-  const v = s || base || { dep: App.usuario.dep };
+  const ultima = Dados.todas().filter((x) => x.por === App.usuario.id).sort((a, b) => b.criado.localeCompare(a.criado))[0];
+  const v = s || base || { dep: ultima?.dep || App.usuario.dep, centro: ultima?.centro };
+  const frequentes = s || base ? [] : [...catalogo().values()].filter((x) => x.minhas > 0)
+    .sort((a, b) => b.minhas - a.minhas || b.quando.localeCompare(a.quando)).slice(0, 6);
   const pz = prazosAtuais();
   const trav = s ? R.travada(App.usuario, s) : false;
   return `${s ? `<a class="back" href="#/s/${s.id}">← Voltar sem salvar</a>` : ''}
@@ -228,13 +270,17 @@ function paginaForm(s, base) {
     ${s ? `<input type="hidden" name="sid" value="${s.id}">` : ''}
     <section class="card step"><h2><i>1</i>O que comprar</h2>
       <p class="hint">${s ? 'Para pedir outro item, abra uma nova solicitação.' : 'Precisa de mais de uma coisa? Adicione outros itens: cada um vira uma solicitação e é acompanhado separadamente.'}</p>
+      ${frequentes.length ? `<div class="chips"><span class="tiny muted">Pedir de novo:</span>${frequentes.map((x) => `<button type="button" class="chip" data-click="usar-sugestao" data-k="${esc(x.k)}">${esc(x.titulo)}</button>`).join('')}</div>` : ''}
       <div id="itens">${itemForm(0, s || (base ? { ...base, id: undefined } : {}), trav)}</div>
       ${s ? '' : '<button type="button" class="btn" data-click="add-item" style="margin-top:16px">+ Outro item</button>'}
     </section>
-    <section class="card step"><h2><i>2</i>Para onde e quando</h2><p class="hint">Define o centro de custo da RC e o prazo que o comprador vai perseguir.</p>
+    <section class="card step"><h2><i>2</i>Para onde e quando</h2><p class="hint">Onde entregar, quem paga e o prazo que o comprador vai perseguir.</p>
       <div class="grid2">
         <div><label class="f" for="dep">Departamento <span class="req">*</span></label><select id="dep" name="dep"><option value="">Escolha</option>${opcoes(c.departamentos.filter((d) => d.ativo !== false || d.nome === v.dep), v.dep, (d) => d.nome, (d) => d.nome)}</select></div>
-        <div><label class="f" for="centro">Centro <span class="req">*</span></label><select id="centro" name="centro"><option value="">Escolha</option>${opcoes(c.centros.filter((x) => x.ativo !== false || x.codigo === v.centro), v.centro, (x) => x.codigo, (x) => (x.descricao ? `${x.codigo} · ${x.descricao}` : x.codigo))}</select></div>
+        <div><label class="f" for="centro">Entregar no centro <span class="req">*</span></label><select id="centro" name="centro"><option value="">Escolha</option>${opcoes(c.centros.filter((x) => x.ativo !== false || x.codigo === v.centro), v.centro, (x) => x.codigo, (x) => (x.descricao ? `${x.codigo} · ${x.descricao}` : x.codigo))}</select>
+          <label class="check small" style="margin-top:8px"><input type="checkbox" name="outro_cc" data-outro-cc ${v.cobrar ? 'checked' : ''}> Cobrar de outro centro de custo</label>
+          <div data-cc ${v.cobrar ? '' : 'hidden'} style="margin-top:8px"><label class="f" for="cobrar">Cobrar no centro</label><select id="cobrar" name="cobrar"><option value="">Escolha</option>${opcoes(c.centros.filter((x) => x.ativo !== false || x.codigo === v.cobrar), v.cobrar, (x) => x.codigo, (x) => (x.descricao ? `${x.codigo} · ${x.descricao}` : x.codigo))}</select></div></div>
+        <div class="full"><label class="f" for="para">Para quem é? <span class="muted small">(opcional)</span></label><input type="text" id="para" name="para" value="${esc(v.para)}" maxlength="120" placeholder="Se está pedindo por outra pessoa ou equipe. Ex.: equipe do turno da noite"></div>
         <div><span class="f">Prioridade <span class="req">*</span></span><div class="seg prio" role="radiogroup" aria-label="Prioridade">
           ${Object.entries(R.PRIO).map(([k, n]) => `<label><input type="radio" name="prio" value="${k}" data-prazo="${pz[k]}" ${v.prio === k ? 'checked' : ''}><span>${n}<small>~${pz[k]} dias</small></span></label>`).join('')}</div></div>
         <div><label class="f" for="precisa">Preciso receber até <span class="req">*</span></label>
@@ -248,9 +294,10 @@ function paginaForm(s, base) {
       <div class="col" style="gap:20px">
         <div><label class="f" for="just">Para que será usado <span class="req">*</span></label><textarea id="just" name="just" placeholder="Para que será usado e por que agora.">${esc(v.just)}</textarea></div>
         <div><label class="f" for="impactos">O que acontece se não chegar a tempo? <span class="req" id="req-impactos" ${v.prio === 'ALTA' ? '' : 'hidden'}>*</span></label><textarea id="impactos" name="impactos" placeholder="Ex.: o laboratório para as análises de germinação.">${esc(v.impactos)}</textarea></div>
+        <div><label class="f" for="forn_sug">Fornecedor sugerido ou orçamento <span class="muted small">(opcional)</span></label><input type="text" id="forn_sug" name="forn_sug" value="${esc(v.forn_sug)}" maxlength="160" placeholder="Ex.: LabMais Científica, orçamento nº 123 em anexo"></div>
         <details class="idet" ${v.obs ? 'open' : ''}><summary>+ Observações e anexos (orçamentos, propostas)</summary>
           <div class="col" style="gap:20px;margin-top:16px">
-            <div><label class="f" for="obs">Observações</label><textarea id="obs" name="obs" placeholder="Fornecedor sugerido, compra anterior, armazenamento…">${esc(v.obs)}</textarea></div>
+            <div><label class="f" for="obs">Observações</label><textarea id="obs" name="obs" placeholder="Armazenamento, horário de recebimento, compra anterior…">${esc(v.obs)}</textarea></div>
             <div><label class="f" for="anexos">Anexos</label><input type="file" id="anexos" name="anexos" multiple><p class="hint">Até 8 MB por arquivo. Ficam criptografados.</p></div>
           </div></details>
       </div></section>
@@ -305,7 +352,26 @@ function prepararForm() {
     h.textContent = dd < tip ? `Atenção: compras de prioridade ${pr.parentElement.textContent.replace(/~.*/, '').trim()} levam em média ${tip} dias. Faltam ${dd}.` : `Faltam ${dd} dias. Prazo típico: ${tip}.`;
     h.style.color = dd < tip ? 'var(--orange)' : '';
   };
-  form.addEventListener('input', (e) => { App.sujo = true; if (e.target.matches('[data-qtd],[data-preco]')) totais(); });
+  const sugerir = (campo) => {
+    const caixa = campo.parentElement.querySelector('[data-sugere]');
+    const lista = campo.value.trim().length >= 3 ? buscarCatalogo(campo.value) : [];
+    if (!lista.length || (lista.length === 1 && lista[0].titulo === campo.value.trim())) { caixa.hidden = true; return; }
+    caixa.innerHTML = `<div class="tiny muted" style="padding:8px 12px 4px">Já pedido antes. Escolha para preencher unidade, preço e código:</div>${lista.map((x) =>
+      `<button type="button" role="option" data-click="usar-sugestao" data-k="${esc(x.k)}"><b>${esc(x.titulo)}</b>
+        <span class="tiny muted">${[x.emb ? `${esc(x.un)} de ${esc(x.emb)}` : esc(x.un), x.preco != null && `~${moeda(x.preco)}`, x.sap && `SAP ${esc(x.sap)}`,
+          x.forn && esc(x.forn), `${x.vezes}× · última ${dataCurta(x.quando)}`].filter(Boolean).join(' · ')}</span></button>`).join('')}`;
+    caixa.hidden = false;
+  };
+  form.addEventListener('input', (e) => {
+    App.sujo = true;
+    if (e.target.matches('[data-qtd],[data-preco]')) totais();
+    if (e.target.matches('[data-titulo]') && !e.target.readOnly) sugerir(e.target);
+  });
+  form.addEventListener('keydown', (e) => { if (e.key === 'Escape') form.querySelectorAll('[data-sugere]').forEach((c) => { c.hidden = true; }); });
+  form.addEventListener('focusout', (e) => {
+    const caixa = e.target.closest('.sugwrap')?.querySelector('[data-sugere]');
+    if (caixa) setTimeout(() => { if (!caixa.contains(document.activeElement)) caixa.hidden = true; }, 150);
+  });
   form.addEventListener('change', (e) => {
     App.sujo = true;
     if (e.target.matches('[data-un]')) {
@@ -314,6 +380,10 @@ function prepararForm() {
       campo.hidden = !emb;
     }
     if (e.target.matches('[data-sem-preco]')) totais();
+    if (e.target.matches('[data-outro-cc]')) {
+      form.querySelector('[data-cc]').hidden = !e.target.checked;
+      if (!e.target.checked) form.cobrar.value = '';
+    }
     dica();
   });
   form._renumerar = renumerar;
@@ -337,6 +407,7 @@ PAGINAS.s = ([sid]) => {
   const e = R.etapaItem(s);
   const c = cad();
   const mont = Dados.montagens().find((m) => m.itens.includes(s.id));
+  const antes = comprasAnteriores(s);
 
   // próximo passo do comprador
   let nx = { k: null, txt: '' };
@@ -450,14 +521,17 @@ PAGINAS.s = ([sid]) => {
     ${banner}
     <section class="card pad"><h2 style="margin-bottom:16px">Item</h2><ul class="items"><li class="${s.cancelada ? 'cancel' : ''}">
       <div><div class="nome">${esc(s.titulo)}</div>
-        <div class="spec">${esc(qtdTexto(s))}${s.marca ? ` · ${esc(s.marca)}` : ''}${s.sap ? ` · SAP ${esc(s.sap)}` : ''}${s.link ? ` · <a href="${esc(s.link)}" target="_blank" rel="noopener noreferrer">referência</a>` : ''}</div>
+        <div class="spec">${esc(qtdTexto(s))}${s.marca ? ` · ${esc(s.marca)}` : ''}${s.sap ? ` · SAP ${esc(s.sap)}` : ''}${urlSegura(s.link) ? ` · <a href="${esc(urlSegura(s.link))}" target="_blank" rel="noopener noreferrer">referência</a>` : ''}</div>
         ${s.desc ? `<div class="spec">${esc(s.desc)}</div>` : ''}</div>
       <div class="val">${s.preco != null ? `<b>${moeda(R.valor(s))}</b><span class="tiny muted num">${moeda(s.preco)} / ${esc(s.un)}</span>` : '<span class="tiny muted">Sem preço</span>'}</div>
       <div class="trk">${trk}</div></li></ul></section>
     <section class="card pad"><h2 style="margin-bottom:20px">Sobre a solicitação</h2><dl class="kv">
       <dt>Por que comprar</dt><dd>${esc(s.just)}</dd>
       ${s.impactos ? `<dt>Se atrasar</dt><dd>${esc(s.impactos)}</dd>` : ''}${s.obs ? `<dt>Observações</dt><dd>${esc(s.obs)}</dd>` : ''}
-      <dt>Centro</dt><dd>${esc(rotuloCentro(s.centro))} · ${esc(s.cat)}</dd>
+      ${s.para ? `<dt>Para quem</dt><dd>${esc(s.para)}</dd>` : ''}
+      <dt>Entregar em</dt><dd>${esc(rotuloCentro(s.centro))} · ${esc(s.cat)}</dd>
+      ${s.cobrar ? `<dt>Cobrar em</dt><dd><b>${esc(rotuloCentro(s.cobrar))}</b> <span class="muted small">(centro de custo diferente do de entrega)</span></dd>` : ''}
+      ${s.forn_sug ? `<dt>Fornecedor sugerido</dt><dd>${esc(s.forn_sug)}</dd>` : ''}
       <dt>Responsável</dt><dd>${s.resp ? esc(nomeDe(s.resp)) : 'Ninguém assumiu ainda'}</dd>
       ${sup && slaRc != null ? `<dt>Prazo da RC</dt><dd>${slaRc ? `<span class="pz pz-no_prazo">Criada em até ${R.param(c, 'sla_rc_dias')} dias</span>` : `<span class="pz pz-atrasada">Passou de ${R.param(c, 'sla_rc_dias')} dias</span>`}</dd>` : ''}
       ${s.cat === 'CAPEX' ? `<dt>Imobilizado / OI</dt><dd>${esc(s.imob || 'Pendente')}</dd>` : ''}
@@ -465,6 +539,12 @@ PAGINAS.s = ([sid]) => {
       ${s.nota ? `<dt>Avaliação</dt><dd>${'★'.repeat(s.nota)}<span class="muted">${'★'.repeat(5 - s.nota)}</span>${s.nota_txt ? `<div class="small">“${esc(s.nota_txt)}”</div>` : ''}</dd>` : ''}
       ${docs.length ? `<dt>Anexos</dt><dd><ul class="files">${docs.map((a) => `<li><button class="link" data-click="baixar" data-caminho="${esc(a.caminho)}" data-nome="${esc(a.nome)}">${esc(a.nome)}</button><span class="tiny muted">${a.tipo === 'foto' ? 'foto · ' : ''}${Math.max(1, Math.round(a.tam / 1024))} KB</span></li>`).join('')}</ul></dd>` : ''}
     </dl><p class="tiny muted" style="margin-top:18px">${esc(s.cod)}${s.origem === 'sharepoint' ? ' · importada do SharePoint' : ''}</p></section>
+    ${antes.length ? `<section class="card"><div class="pad" style="padding-bottom:6px"><h2>${sup ? 'Compras anteriores deste item' : 'Você já pediu este item'}</h2>
+      <p class="muted small" style="margin-top:6px">${sup ? 'Ajuda a achar fornecedor, preço e código SAP.' : 'Suas solicitações anteriores do mesmo item.'}</p></div>
+      <div class="scroll"><table class="ant"><thead><tr><th>Quando</th>${sup ? '<th>Quem</th>' : ''}<th class="n">Qtd</th><th class="n">Preço</th><th>Fornecedor</th><th>RC / pedido</th><th>Resultado</th></tr></thead><tbody>
+      ${antes.map((x) => `<tr class="link-row" data-href="#/s/${x.id}"><td><a href="#/s/${x.id}">${dataCurta(x.criado)}</a></td>${sup ? `<td>${esc(nomeDe(x.por))}</td>` : ''}
+        <td class="n num">${esc(qtdTexto(x))}</td><td class="n num">${x.preco != null ? moeda(x.preco) : '—'}</td><td>${esc(x.forn || x.forn_sug || '—')}</td>
+        <td class="num tiny">${x.rc ? `RC ${esc(x.rc)}` : '—'}${x.oc ? `<br>Pedido ${esc(x.oc)}` : ''}</td><td>${chipPrazo(x)}</td></tr>`).join('')}</tbody></table></div></section>` : ''}
     <section class="card pad" id="historico"><h2 style="margin-bottom:8px">Conversa e histórico</h2>
       <form data-acao="comentar" class="stack-sm" style="margin:12px 0 8px">${H()}<textarea name="texto" rows="2" placeholder="Escreva para ${sup && !dono ? 'o solicitante' : 'o comprador'}" aria-label="Comentário"></textarea>
         <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:space-between;align-items:center"><input type="file" name="arquivo" aria-label="Anexar arquivo"><button class="btn">Comentar</button></div></form>
@@ -488,14 +568,20 @@ function filtrar(lista, q) {
   return lista.filter((s) => (!q.dep || s.dep === q.dep) && (!q.centro || s.centro === q.centro) && (!b || textoBusca(s).includes(b))
     && (!q.origem || (s.origem || 'app') === q.origem));
 }
-const sapLinha = (s, item) => [item, s.titulo.slice(0, 40), numero(s.qtd), s.un, s.centro, R.dia(s.precisa).split('-').reverse().join('.'),
-  s.sap || '', s.emb ? `Embalagem com ${s.emb}` : '', nomeDe(s.por), s.cod].filter((x) => x !== undefined).join('\t');
-const SAP_CAB = ['Texto breve', 'Quantidade', 'UM', 'Centro', 'Data de remessa', 'Material', 'Observação', 'Requisitante', 'Solicitação'];
+const limpo = (v) => String(v ?? '').replace(/[\t\r\n]+/g, ' ').trim();
+const sapLinha = (s, item) => [item, limpo(s.titulo).slice(0, 40), numero(s.qtd), s.un, s.centro, s.cobrar || s.centro, R.dia(s.precisa).split('-').reverse().join('.'),
+  s.sap || '', limpo([s.emb && `Embalagem com ${s.emb}`, s.forn_sug && `Fornecedor sugerido: ${s.forn_sug}`, s.para && `Para: ${s.para}`].filter(Boolean).join('; ')),
+  nomeDe(s.por), s.cod].filter((x) => x !== undefined).join('\t');
+const SAP_CAB = ['Texto breve', 'Quantidade', 'UM', 'Centro', 'Centro de custo', 'Data de remessa', 'Material', 'Observação', 'Requisitante', 'Solicitação'];
 
 function itemCel(s) {
   const m = Dados.montagens().find((x) => x.itens.includes(s.id));
+  const ant = catalogo().get(norm(s.titulo));
+  const dica = ant && ant.vezes > 1 && ant.forn ? `<div class="tiny muted">Última compra: ${esc(ant.forn)}${ant.preco != null ? ` · ${moeda(ant.preco)}` : ''}${!s.sap && ant.sap ? ` · SAP ${esc(ant.sap)}` : ''}</div>` : '';
   return `<a class="nm" href="#/s/${s.id}">${esc(s.titulo)}</a>
     <div class="spec"><b>${esc(qtdTexto(s))}</b>${s.marca ? ` · ${esc(s.marca)}` : ''}${s.sap ? ` · SAP ${esc(s.sap)}` : ''}${s.cat === 'CAPEX' ? ' · <span class="capex">CAPEX</span>' : ''}</div>
+    ${dica}
+    ${s.cobrar ? `<span class="tag t-cc" title="Centro de custo diferente do de entrega">Cobrar em ${esc(s.cobrar)}</span>` : ''}${s.para ? `<span class="tag t-para">Para ${esc(s.para)}</span>` : ''}${s.forn_sug ? `<span class="tag t-forn" title="Fornecedor sugerido">${esc(s.forn_sug)}</span>` : ''}
     ${s.retornou_em ? '<span class="tag t-volta">Voltou do ajuste</span>' : ''}${m ? `<a class="tag t-mont" href="#/montagem/${m.id}">Na RC em montagem</a>` : ''}`;
 }
 const quem = (s, comDestino = false) => `<b>${esc(nomeDe(s.por))}</b><div class="tiny muted">${esc(s.dep)}${comDestino && s.centro !== s.dep ? ` · ${esc(s.centro)}` : ''}</div>`;
@@ -613,6 +699,8 @@ PAGINAS.compras = (_, q) => {
     }
   }
   aoRenderizar(prepararLote);
+  const noHist = q.q ? filtrar(Dados.todas().filter((s) => !R.aberta(s)), { q: q.q }).length : 0;
+  if (noHist) corpo += `<p class="muted small" style="margin-top:20px">Também há <a href="${link('/historico', { q: q.q })}">${plural(noHist, 'solicitação concluída', 'solicitações concluídas')} com “${esc(q.q)}”</a> no histórico.</p>`;
   return `<div class="head"><div><h1>Compras</h1><p class="muted">${ABAS[aba][1]}</p></div>
     <form class="filters" data-busca="compras" role="search"><input type="hidden" name="aba" value="${aba}">${foco ? `<input type="hidden" name="foco" value="${foco}">` : ''}
       <input type="search" name="q" value="${esc(q.q || '')}" placeholder="Buscar item, pessoa, RC ou pedido" aria-label="Buscar">
@@ -787,7 +875,7 @@ PAGINAS.painel = (_, q) => {
 PAGINAS.senha = () => `<div style="max-width:460px"><div class="head"><div><h1>${App.usuario.trocar ? 'Crie sua senha' : 'Trocar senha'}</h1>
   <p class="muted">${App.usuario.trocar ? 'Você entrou com uma senha provisória. Escolha a sua para continuar.' : 'A senha antiga para de funcionar na hora.'}</p></div></div>
   <form data-acao="trocar-senha" class="card pad stack-sm">
-    <div><label class="f" for="nova">Nova senha</label><input type="password" id="nova" name="nova" autocomplete="new-password" minlength="10" required><p class="hint">Pelo menos 10 caracteres. Uma frase curta é fácil de lembrar e difícil de adivinhar.</p></div>
+    <div><label class="f" for="nova">Nova senha</label><input type="password" id="nova" name="nova" autocomplete="new-password" minlength="12" required><p class="hint">Pelo menos 12 caracteres, sem o seu e-mail nem palavras óbvias (senha, SLC, 123…). Uma frase curta, como “cafe forte no lab 7”, é fácil de lembrar e difícil de adivinhar.</p></div>
     <div><label class="f" for="conf">Repita a nova senha</label><input type="password" id="conf" name="conf" autocomplete="new-password" required></div>
     <button class="btn pri full">Salvar senha</button></form></div>`;
 
@@ -815,7 +903,7 @@ PAGINAS.admin = ([qual]) => {
   const ordem = [...c.usuarios].sort((a, b) => (tem(b) - tem(a)) || a.nome.localeCompare(b.nome));
   const papel = { solicitante: 'Solicitante', suprimentos: 'Comprador', admin: 'Administrador' };
   aoRenderizar(() => Promise.all(ordem.filter(tem).map(async (u) => {
-    const ok = !!chaves[await Cripto.emailHash(u.email)];
+    const ok = !!chaves[await Cripto.emailHash(u.email, App.cfg.sal)];
     const el = document.querySelector(`[data-chave="${u.id}"]`);
     if (el && !ok) el.innerHTML = '<span class="pz pz-atrasada">sem senha</span>';
   })));
@@ -876,7 +964,9 @@ A['salvar-sol'] = async (fd, form) => {
   const sid = fd.get('sid');
   const s0 = sid ? Dados.sol(sid) : null;
   const comum = { dep: fd.get('dep'), centro: fd.get('centro'), prio: fd.get('prio'), precisa: fd.get('precisa'), cat: fd.get('cat'),
-    just: (fd.get('just') || '').trim(), impactos: (fd.get('impactos') || '').trim() || null, obs: (fd.get('obs') || '').trim() || null };
+    just: (fd.get('just') || '').trim(), impactos: (fd.get('impactos') || '').trim() || null, obs: (fd.get('obs') || '').trim() || null,
+    para: (fd.get('para') || '').trim() || null, forn_sug: (fd.get('forn_sug') || '').trim() || null,
+    cobrar: fd.get('outro_cc') ? fd.get('cobrar') || null : null };
   if (!comum.dep) erros.push('Escolha o departamento.');
   if (!comum.centro) erros.push('Escolha o centro.');
   if (!R.PRIO[comum.prio]) erros.push('Escolha a prioridade.');
@@ -885,6 +975,8 @@ A['salvar-sol'] = async (fd, form) => {
   if (!comum.cat) erros.push('Escolha a categoria (OPEX ou CAPEX).');
   if (!comum.just) erros.push('Diga para que será usado.');
   if (comum.prio === 'ALTA' && !comum.impactos) erros.push('Prioridade alta: diga o que acontece se não chegar a tempo.');
+  if (fd.get('outro_cc') && !comum.cobrar) erros.push('Escolha o centro de custo que vai pagar, ou desmarque “Cobrar de outro centro”.');
+  if (comum.cobrar && comum.cobrar === comum.centro) comum.cobrar = null;
   const itens = [];
   form.querySelectorAll('[data-item]').forEach((el, n) => {
     const g = (k) => el.querySelector(`[name$="-${k}"]`);
@@ -914,7 +1006,8 @@ A['salvar-sol'] = async (fd, form) => {
     await Dados.alterar(s0.id, (s) => {
       const novo = { ...comum, ...(trav ? {} : it) };
       const nomes = { titulo: 'item', qtd: 'quantidade', un: 'unidade', emb: 'embalagem', preco: 'preço', desc: 'especificação', marca: 'marca', sap: 'código SAP', link: 'link',
-        dep: 'departamento', centro: 'centro', prio: 'prioridade', precisa: 'data', cat: 'categoria', just: 'justificativa', impactos: 'impactos', obs: 'observações' };
+        dep: 'departamento', centro: 'centro de entrega', prio: 'prioridade', precisa: 'data', cat: 'categoria', just: 'justificativa', impactos: 'impactos', obs: 'observações',
+        para: 'para quem', forn_sug: 'fornecedor sugerido', cobrar: 'centro de custo' };
       const mud = Object.keys(novo).filter((k) => String(s[k] ?? '') !== String(novo[k] ?? ''));
       Object.assign(s, novo);
       s.anexos = [...(s.anexos || []), ...anexos, ...fotos];
@@ -1090,10 +1183,11 @@ A['criar-rc'] = async (fd) => {
 
 A['trocar-senha'] = async (fd) => {
   const nova = fd.get('nova') || '';
-  if (nova.length < 10) throw new Error('A senha precisa ter pelo menos 10 caracteres.');
+  const ruim = Cripto.problemaSenha(nova, App.usuario.email);
+  if (ruim) throw new Error(ruim);
   if (nova !== fd.get('conf')) throw new Error('As duas senhas não conferem.');
-  const ent = await Cripto.embrulhar(App.rawK, nova);
-  const h = await Cripto.emailHash(App.usuario.email);
+  const h = await Cripto.emailHash(App.usuario.email, App.cfg.sal);
+  const ent = await Cripto.embrulhar(App.rawK, nova, h);
   await Dados.alterarChaves((k) => { k[h] = ent; }, 'Troca de senha');
   await Dados.alterarCad((c) => { const u = c.usuarios.find((x) => x.id === App.usuario.id); if (u) u.trocar = false; }, 'Troca de senha');
   App.usuario = Dados.cad().usuarios.find((x) => x.id === App.usuario.id) || App.usuario;
@@ -1108,8 +1202,8 @@ A['dar-acesso'] = async (fd) => {
   const uid = fd.get('uid');
   if (cad().usuarios.some((u) => u.email === email && u.id !== uid && u.ativo)) throw new Error('Já existe alguém com este e-mail.');
   const senha = Cripto.senhaAleatoria();
-  const h = await Cripto.emailHash(email);
-  const ent = await Cripto.embrulhar(App.rawK, senha);
+  const h = await Cripto.emailHash(email, App.cfg.sal);
+  const ent = await Cripto.embrulhar(App.rawK, senha, h);
   await Dados.alterarCad((c) => {
     let u = c.usuarios.find((x) => x.id === uid);
     if (!u) { u = { id: Dados.id('u_') }; c.usuarios.push(u); }
@@ -1168,7 +1262,13 @@ C.tema = () => {
   r.dataset.theme = atual === 'dark' ? 'light' : 'dark';
   try { localStorage.setItem('tema', r.dataset.theme); } catch { /* ok */ }
 };
-C.sair = () => { sessionStorage.removeItem('compras:k'); sessionStorage.removeItem('compras:email'); location.reload(); };
+function sair(aviso) {
+  ['compras:k', 'compras:email', 'compras:ativo'].forEach((x) => sessionStorage.removeItem(x));
+  if (aviso) sessionStorage.setItem('compras:aviso', aviso);
+  location.replace(location.pathname);
+}
+C.sair = () => sair();
+C.tentar = () => location.reload();
 C.recarregar = () => render();
 C['add-item'] = () => {
   const itens = document.getElementById('itens');
@@ -1177,6 +1277,25 @@ C['add-item'] = () => {
   const f = document.getElementById('form-sol');
   f._renumerar(); f._totais();
   itens.lastElementChild.querySelector('input').focus();
+};
+C['usar-sugestao'] = (el) => {
+  const x = catalogo().get(el.dataset.k);
+  if (!x) return;
+  const item = el.closest('[data-item]') || document.querySelector('#itens [data-item]:last-child');
+  const g = (k) => item.querySelector(`[name$="-${k}"]`);
+  const vazio = (k) => !g(k).value.trim();
+  g('titulo').value = x.titulo;
+  if (x.un) { g('un').value = x.un; g('un').dispatchEvent(new Event('change', { bubbles: true })); }
+  if (x.emb) g('emb').value = x.emb;
+  if (x.preco != null && vazio('preco')) { g('preco').value = numero(x.preco); g('sem_preco').checked = false; }
+  if (x.marca && vazio('marca')) g('marca').value = x.marca;
+  if (x.sap && vazio('sap')) g('sap').value = x.sap;
+  if (x.desc && vazio('desc')) g('desc').value = x.desc;
+  if (x.marca || x.sap || x.desc) item.querySelector('details.idet').open = true;
+  item.querySelector('[data-sugere]').hidden = true;
+  document.getElementById('form-sol')._totais();
+  App.sujo = true;
+  g('qtd').focus();
 };
 C['remover-item'] = (el) => { el.closest('[data-item]').remove(); const f = document.getElementById('form-sol'); f._renumerar(); f._totais(); };
 async function copiar(botao, txt) {
@@ -1216,8 +1335,8 @@ C['nova-senha'] = (el) => {
   if (!confirm(`Criar uma nova senha provisória para ${u.nome}? A senha atual dela para de funcionar.`)) return;
   rodar(async () => {
     const senha = Cripto.senhaAleatoria();
-    const ent = await Cripto.embrulhar(App.rawK, senha);
-    const h = await Cripto.emailHash(u.email);
+    const h = await Cripto.emailHash(u.email, App.cfg.sal);
+    const ent = await Cripto.embrulhar(App.rawK, senha, h);
     await Dados.alterarChaves((k) => { k[h] = ent; }, 'Acesso');
     await Dados.alterarCad((c) => { const x = c.usuarios.find((y) => y.id === u.id); if (x) x.trocar = true; }, 'Acesso');
     mostrarSenha(u.nome, u.email, senha);
@@ -1227,7 +1346,7 @@ C['tirar-acesso'] = (el) => {
   const u = pessoa(el.dataset.uid);
   if (!confirm(`Tirar o acesso de ${u.nome}? As solicitações dela continuam no histórico.`)) return;
   rodar(async () => {
-    const h = await Cripto.emailHash(u.email);
+    const h = await Cripto.emailHash(u.email, App.cfg.sal);
     await Dados.alterarChaves((k) => { delete k[h]; }, 'Acesso');
     await Dados.alterarCad((c) => { const x = c.usuarios.find((y) => y.id === u.id); if (x) x.ativo = false; }, 'Acesso');
     flash(`${u.nome} não tem mais acesso.`);
@@ -1242,7 +1361,7 @@ C.exportar = () => {
     ['Unidade', (s) => s.un], ['Embalagem', (s) => s.emb], ['Preço unitário', (s) => (s.preco != null ? numero(s.preco) : '')], ['Valor', (s) => (R.valor(s) != null ? numero(R.valor(s)) : '')],
     ['Precisa até', (s) => dataHora(s.precisa)], ['RC', (s) => s.rc], ['Item RC', (s) => s.item_rc], ['Pedido', (s) => s.oc], ['Fornecedor', (s) => s.forn],
     ['Recebido em', (s) => dataHora(s.data_rec)], ['Status', (s) => R.NOME[R.status(s)]], ['Prazo', (s) => R.prazo(s).texto], ['Motivo do atraso', (s) => s.atraso_motivo],
-    ['Nota', (s) => s.nota], ['Origem', (s) => s.origem]];
+    ['Nota', (s) => s.nota], ['Para quem', (s) => s.para], ['Cobrar em', (s) => s.cobrar], ['Fornecedor sugerido', (s) => s.forn_sug], ['Origem', (s) => s.origem]];
   const cel = (v) => { const t = String(v ?? ''); return /[;"\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
   const csv = [col.map(([n]) => n).join(';'), ...lista.map((s) => col.map(([, f]) => cel(f(s))).join(';'))].join('\r\n');
   const url = URL.createObjectURL(new Blob([`﻿${csv}`], { type: 'text/csv;charset=utf-8' }));
@@ -1295,17 +1414,18 @@ window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); }
 
 // ------------------------------------------------------------------ início
 async function iniciarApp() {
-  const kb64 = sessionStorage.getItem('compras:k');
-  const email = sessionStorage.getItem('compras:email');
-  if (!kb64 || !email) { location.reload(); return; }
-  App.rawK = Cripto.b64.de(kb64);
-  App.cfg = window.CONFIG;
+  const s = window.__compras;
+  delete window.__compras;
+  if (!s) { location.reload(); return; }
+  App.cfg = s.config;
+  App.rawK = s.rawK;
+  const email = s.email;
   const raiz = document.getElementById('app');
   raiz.innerHTML = `<div class="carregando">${SIMBOLO(48)}<p>Carregando os dados…</p></div>`;
   try {
-    await Loja.iniciar(App.cfg, App.rawK);
+    await Loja.iniciar(App.cfg, s.k);
   } catch (e) {
-    raiz.innerHTML = `<div class="carregando"><h2>Não foi possível carregar os dados</h2><p>${esc(e.message)}</p><button class="btn" onclick="location.reload()">Tentar de novo</button> <button class="btn" data-click="sair">Sair</button></div>`;
+    raiz.innerHTML = `<div class="carregando"><h2>Não foi possível carregar os dados</h2><p>${esc(e.message)}</p><button class="btn" data-click="tentar">Tentar de novo</button> <button class="btn" data-click="sair">Sair</button></div>`;
     return;
   }
   App.usuario = Dados.cad().usuarios.find((u) => u.email === email && u.ativo);
@@ -1319,12 +1439,22 @@ async function iniciarApp() {
     if (document.visibilityState !== 'visible') return;
     try {
       if (await Loja.sincronizar()) {
-        App.usuario = Dados.cad().usuarios.find((u) => u.id === App.usuario.id) || App.usuario;
+        const eu = Dados.cad().usuarios.find((u) => u.id === App.usuario.id);
+        if (!eu || !eu.ativo) { sair('Seu acesso foi encerrado pelo administrador.'); return; }
+        App.usuario = eu;
         if (App.sujo || document.querySelector('dialog[open]')) { App.pendente = true; atualizarSync(); } else render();
       }
     } catch { /* indicador mostra "Sem conexão" */ }
   };
   setInterval(checar, 20000);
   document.addEventListener('visibilitychange', checar);
+  // sessão fecha sozinha depois de um tempo sem uso
+  let ultimo = 0;
+  const marcar = () => { const n = Date.now(); if (n - ultimo > 15000) { ultimo = n; sessionStorage.setItem('compras:ativo', String(n)); } };
+  ['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach((ev) => document.addEventListener(ev, marcar, { passive: true }));
+  setInterval(() => {
+    const ativo = +sessionStorage.getItem('compras:ativo') || Date.now();
+    if (Date.now() - ativo > (App.cfg.inatividade || 30) * 60000) sair('Você saiu por inatividade. Entre de novo.');
+  }, 30000);
 }
 iniciarApp();

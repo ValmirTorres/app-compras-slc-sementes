@@ -92,7 +92,9 @@ const R = (() => {
 
   const precisaJustificar = (s) => ['atrasada', 'entregue_atrasada'].includes(prazo(s).situacao) && !s.atraso_motivo;
   const problema = (s) => !s.cancelada && ['parcial', 'defeito'].includes(s.rec);
-  const avaliacaoPendente = (s) => status(s) === 'entregue' && s.nota == null && s.origem !== 'sharepoint';
+  // só pede avaliação de entregas recentes: depois de um mês ninguém lembra mais como foi
+  const avaliacaoPendente = (s) => status(s) === 'entregue' && s.nota == null && s.origem !== 'sharepoint'
+    && !!s.data_rec && dias(s.data_rec, hoje()) <= 30;
   const valor = (s) => (s.preco != null && !s.cancelada ? Math.round(s.preco * s.qtd * 100) / 100 : null);
 
   function datas(s) {

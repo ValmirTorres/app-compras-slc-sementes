@@ -23,6 +23,8 @@ const Loja = (() => {
   const api = (p) => `${cfg.api}/repos/${cfg.repo}${p}`;
   const espera = (ms) => new Promise((r) => setTimeout(r, ms));
   const cifrado = (p) => p.endsWith('.enc');
+  // só estes arquivos são lidos; qualquer outro que apareça no ramo é ignorado
+  const CAMINHO_OK = /^(chaves\.json|cadastros\.json\.enc|montagens\.json\.enc|s\/\d{4}-\d{2}\.json\.enc)$/;
 
   async function req(url, opt = {}) {
     const headers = { Accept: 'application/vnd.github+json', ...(opt.headers || {}) };
@@ -38,7 +40,7 @@ const Loja = (() => {
 
   async function lerConteudo(txt, caminho) {
     const obj = JSON.parse(txt);
-    return cifrado(caminho) ? Cripto.decifrarJSON(chave, obj) : obj;
+    return cifrado(caminho) ? Cripto.decifrarJSON(chave, obj, Cripto.aad.arquivo(caminho)) : obj;
   }
 
   async function blob(sha, caminho) {
@@ -66,7 +68,7 @@ const Loja = (() => {
       if (sha === refSha) { mudar({ situacao: 'ok', quando: new Date() }); return false; }
       const t = await req(api(`/git/trees/${sha}?recursive=1`));
       if (!t.ok) throw new Error(`GitHub respondeu ${t.status}`);
-      const arvore = (await t.json()).tree.filter((x) => x.type === 'blob' && !x.path.startsWith('anexos/'));
+      const arvore = (await t.json()).tree.filter((x) => x.type === 'blob' && CAMINHO_OK.test(x.path));
       const vistos = new Set();
       let mudou = false;
       await Promise.all(arvore.map(async (x) => {
@@ -105,7 +107,7 @@ const Loja = (() => {
         }
         const novo = mutar(atual === undefined ? undefined : structuredClone(atual));
         if (novo === undefined) return atual;
-        const txt = cifrado(caminho) ? JSON.stringify(await Cripto.cifrarJSON(chave, novo)) : JSON.stringify(novo, null, 1);
+        const txt = cifrado(caminho) ? JSON.stringify(await Cripto.cifrarJSON(chave, novo, Cripto.aad.arquivo(caminho))) : JSON.stringify(novo, null, 1);
         const corpo = { message: msg, content: Cripto.b64.para(Cripto.te.encode(txt)), branch: cfg.ramo };
         if (sha) corpo.sha = sha;
         const w = await req(api(`/contents/${encodeURI(caminho)}`),
@@ -129,7 +131,7 @@ const Loja = (() => {
   }
 
   async function gravarAnexo(caminho, u8, msg = 'Anexo') {
-    const txt = JSON.stringify(await Cripto.cifrar(chave, u8));
+    const txt = JSON.stringify(await Cripto.cifrar(chave, u8, Cripto.aad.arquivo(caminho)));
     mudar({ salvando: estado.salvando + 1 });
     try {
       const w = await req(api(`/contents/${encodeURI(caminho)}`), {
@@ -143,16 +145,17 @@ const Loja = (() => {
   }
 
   async function lerAnexo(caminho) {
+    if (!/^anexos\/a_[a-z0-9]+\.enc$/.test(caminho)) throw new Error('Anexo inválido.');
     const r = await req(api(`/contents/${encodeURI(caminho)}?ref=${cfg.ramo}`));
     if (!r.ok) throw new Error('Anexo não encontrado.');
     const j = await r.json();
     const txt = Cripto.td.decode(Cripto.b64.de(j.content ? j.content : (await (await req(api(`/git/blobs/${j.sha}`))).json()).content));
-    return Cripto.decifrar(chave, JSON.parse(txt));
+    return Cripto.decifrar(chave, JSON.parse(txt), Cripto.aad.arquivo(caminho));
   }
 
-  async function iniciar(config, rawK) {
-    cfg = { api: 'https://api.github.com', ramo: 'dados', ...config };
-    chave = await Cripto.chave(rawK);
+  async function iniciar(config, k) {
+    cfg = Object.freeze({ api: 'https://api.github.com', ramo: 'dados', ...config });
+    chave = k; // CryptoKey não exportável
     await sincronizar();
   }
 

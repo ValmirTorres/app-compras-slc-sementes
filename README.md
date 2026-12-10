@@ -11,8 +11,8 @@ O próprio GitHub guarda os dados, **criptografados**.
 | Peça | Onde fica | O que tem |
 |---|---|---|
 | Página (`index.html`) | este repositório, publicado no GitHub Pages | o app inteiro, criptografado. Sem senha, só aparece a tela de entrada. |
-| Dados | ramo `dados` de um **segundo repositório** (o de dados) | solicitações, cadastros e anexos, cada arquivo criptografado (AES-256-GCM). |
-| Acessos | `chaves.json` no repositório de dados | para cada pessoa, a chave do app "embrulhada" com a senha dela (PBKDF2, 600 mil iterações). Ninguém guarda senhas. |
+| Dados | ramo `dados` de um **segundo repositório** (o de dados) | solicitações, cadastros e anexos, cada arquivo comprimido e criptografado (AES-256-GCM). |
+| Acessos | `chaves.json` no repositório de dados | para cada pessoa, a chave do app "embrulhada" com a senha dela (PBKDF2-SHA256, 600 mil iterações). O e-mail aparece só como hash com sal. Ninguém guarda senhas. |
 
 - Ao entrar, o navegador usa e-mail e senha para abrir a chave, decifra o app e os dados.
 - Quando alguém grava algo, o app manda o arquivo cifrado para o repositório de dados pela API do GitHub.
@@ -23,8 +23,11 @@ O próprio GitHub guarda os dados, **criptografados**.
 ## O que é preciso saber (segurança)
 
 - **Tudo que está no GitHub é texto cifrado.** Sem a senha de alguém com acesso, não dá para ler nada.
+- **Cada arquivo cifrado fica amarrado ao seu caminho.** Trocar um arquivo de lugar ou de nome no repositório faz a leitura falhar, em vez de mostrar dado errado.
+- **A página bloqueia código de fora.** Uma política de segurança (CSP) só deixa rodar o próprio app e só conversa com o GitHub. Links gravados nas solicitações só abrem se forem `http(s)`.
+- **A sessão expira.** Depois de 30 minutos sem uso, o app sai sozinho. Se o administrador tirar o acesso de alguém, a pessoa é desconectada na próxima sincronização.
 - **Quem entra consegue tecnicamente ler tudo.** A regra "o solicitante só vê as próprias" é da tela, não da criptografia. Um usuário com conhecimento técnico consegue extrair a chave e o token. Dê acesso só a quem é da área.
-- **Senhas fracas podem ser quebradas fora do ar.** Como o `chaves.json` é público, uma senha curta pode ser adivinhada por tentativa. O app exige pelo menos 10 caracteres.
+- **Senhas fracas podem ser quebradas fora do ar.** Como o `chaves.json` é público, uma senha curta pode ser adivinhada por tentativa. O app exige pelo menos 12 caracteres, sem o próprio e-mail e sem palavras comuns repetidas.
 - **Tirar o acesso de alguém** impede o login, mas a pessoa pode ter guardado a chave. Se sair alguém que não é de confiança, gere um token novo e reconstrua a página (veja "Trocar o token").
 
 ## Primeira publicação
@@ -80,9 +83,11 @@ Quando o token vencer, ou se precisar cortar alguém:
 
 ## Testar localmente, sem internet
 
+Com dados **fictícios** (pessoas, fornecedores e códigos SAP inventados):
+
 ```powershell
-$env:COMPRAS_SENHA_TESTE = "uma-senha-de-teste"
-python ferramentas\compras.py --pasta .local\teste migrar --db ..\controle-rc\instance\controle_rc.db --teste
+$env:COMPRAS_SENHA_TESTE = "uma-senha-de-teste-longa"
+python ferramentas\compras.py --pasta .local\teste demo
 $env:COMPRAS_TOKEN = "teste-local"
 python ferramentas\compras.py --pasta .local\teste construir --repo teste/compras --api http://localhost:5080/api --raw http://localhost:5080/raw --saida .local\teste\index.html
 python ferramentas\compras.py --pasta .local\teste servidor
@@ -94,6 +99,36 @@ Abra http://localhost:5080. Estas contas usam a senha de teste:
 
 O servidor simula a API do GitHub e grava em `.local/teste/servidor/`.
 
+Para conferir que nada ficou sem cifrar:
+```powershell
+python ferramentas\compras.py --pasta .local\teste conferir --pagina .local\teste\index.html
+```
+
+## O que veio da lista do SharePoint
+
+A lista misturava muita coisa no campo de observações. No app, cada informação tem o seu lugar:
+
+| Na lista | No app |
+|---|---|
+| "cobrar no centro X" nas observações | **Cobrar de outro centro de custo** (vai para a coluna *Centro de custo* da cópia para o SAP) |
+| "SOLICITANTE: fulano" nas observações | **Para quem é?** |
+| link colado nas observações | **Link de referência** do item |
+| fornecedor ou orçamento nas observações | **Fornecedor sugerido ou orçamento** |
+
+A migração (`migrar`) já separa esses campos das observações antigas.
+
+Para facilitar o dia a dia:
+- **Solicitante:**
+  - departamento e centro vêm preenchidos com os do último pedido;
+  - ao digitar o item, o app sugere o que já foi pedido e preenche unidade, embalagem, preço e código SAP;
+  - "Pedir de novo" mostra os itens que a pessoa mais pede;
+  - o cartão mostra RC, pedido e previsão de chegada;
+  - o app só pede avaliação de entregas do último mês.
+- **Comprador:**
+  - cada linha mostra o último fornecedor e o último preço do item;
+  - o detalhe lista as compras anteriores do mesmo item, pelo nome ou pelo código SAP;
+  - a busca avisa quando há resultados no histórico.
+
 ## Estrutura
 
 - `fonte/casca.html`: tela de entrada, a única parte não cifrada.
@@ -102,4 +137,5 @@ O servidor simula a API do GitHub e grava em `.local/teste/servidor/`.
 - `fonte/regras.js`: status, prazos, urgência e permissões.
 - `fonte/app.js`: telas do solicitante, do comprador, painel, histórico e administração.
 - `fonte/app.css`: identidade visual SLC Sementes, com tema claro e escuro.
-- `ferramentas/compras.py`: migração, construção, envio e servidor de teste.
+- `ferramentas/compras.py`: migração, base fictícia, construção, envio, conferência e servidor de teste.
+- `ferramentas/demo.py`: gerador da base fictícia.

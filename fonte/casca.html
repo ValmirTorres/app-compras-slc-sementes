@@ -2,6 +2,8 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
+<!--CSP-->
+<meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>Compras · SLC Sementes</title>
@@ -54,10 +56,11 @@
 
   async function abrirPacote(rawK) {
     const k = await Cripto.chave(rawK);
-    return Cripto.decifrarJSON(k, PACOTE);
+    return { k, pacote: await Cripto.decifrarJSON(k, PACOTE, Cripto.aad.pacote()) };
   }
-  function rodar(pacote) {
-    window.CONFIG = { ...PUB, ...pacote.config };
+  function rodar({ k, pacote }, rawK, email) {
+    // entrega ao app a configuração, a chave (não exportável) e a chave bruta (só para dar acesso / trocar senha)
+    window.__compras = { config: Object.freeze({ ...PUB, ...pacote.config }), k, rawK, email };
     const s = document.createElement('script');
     s.textContent = pacote.js;
     document.body.appendChild(s);
@@ -65,35 +68,29 @@
 
   // As senhas embrulhadas ficam no ramo de dados. Tenta a versão mais nova; se a rede bloquear,
   // usa a cópia que veio junto com a página (de quando ela foi publicada).
-  async function fontesDeChaves() {
-    const fontes = [
-      async () => (await fetch(`${PUB.raw}/${PUB.repo}/${PUB.ramo}/chaves.json?t=${Date.now()}`, { cache: 'no-store' })).json(),
-      async () => (await fetch(`${PUB.api}/repos/${PUB.repo}/contents/chaves.json?ref=${PUB.ramo}`,
-        { cache: 'no-store', headers: { Accept: 'application/vnd.github.raw+json' } })).json(),
-      async () => JSON.parse(document.getElementById('chaves-copia').textContent || '{}'),
-    ];
-    return fontes;
-  }
+  const fontes = [
+    async () => (await fetch(`${PUB.raw}/${PUB.repo}/${PUB.ramo}/chaves.json?t=${Date.now()}`, { cache: 'no-store' })).json(),
+    async () => (await fetch(`${PUB.api}/repos/${PUB.repo}/contents/chaves.json?ref=${PUB.ramo}`,
+      { cache: 'no-store', headers: { Accept: 'application/vnd.github.raw+json' } })).json(),
+    async () => JSON.parse(document.getElementById('chaves-copia').textContent || '{}'),
+  ];
 
   async function entrar(email, senha) {
-    const h = await Cripto.emailHash(email);
-    let achou = false;
-    for (const fonte of await fontesDeChaves()) {
+    const h = await Cripto.emailHash(email, PUB.sal);
+    for (const fonte of fontes) {
       let chaves;
       try { chaves = await fonte(); } catch { continue; }
       const e = chaves && chaves[h];
       if (!e) continue;
-      achou = true;
-      try {
-        const rawK = await Cripto.abrir(e, senha);
-        return rawK;
-      } catch { /* senha não confere com esta versão; tenta a próxima fonte */ }
+      try { return await Cripto.abrir(e, senha, h); } catch { /* não confere com esta versão; tenta a próxima */ }
     }
-    throw new Error(achou ? 'E-mail ou senha incorretos.' : 'E-mail ou senha incorretos.');
+    throw new Error('E-mail ou senha incorretos.');
   }
 
   const form = document.getElementById('entrar');
   const erro = document.getElementById('erro');
+  const aviso = sessionStorage.getItem('compras:aviso');
+  if (aviso) { erro.textContent = aviso; erro.hidden = false; sessionStorage.removeItem('compras:aviso'); }
   document.getElementById('tema').addEventListener('click', () => {
     const r = document.documentElement;
     const atual = r.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
@@ -109,10 +106,12 @@
     const email = form.email.value.trim().toLowerCase();
     try {
       const rawK = await entrar(email, form.senha.value);
-      const pacote = await abrirPacote(rawK);
+      form.senha.value = '';
+      const aberto = await abrirPacote(rawK);
       sessionStorage.setItem('compras:k', Cripto.b64.para(rawK));
       sessionStorage.setItem('compras:email', email);
-      rodar(pacote);
+      sessionStorage.setItem('compras:ativo', String(Date.now()));
+      rodar(aberto, rawK, email);
     } catch (e) {
       erro.textContent = e.message || 'Não foi possível entrar.';
       erro.hidden = false;
@@ -122,9 +121,18 @@
     }
   });
 
+  // sessão aberta nesta aba: continua, a não ser que tenha ficado parada demais
   const k = sessionStorage.getItem('compras:k');
-  if (k && sessionStorage.getItem('compras:email')) {
-    abrirPacote(Cripto.b64.de(k)).then(rodar).catch(() => { sessionStorage.clear(); });
+  const email = sessionStorage.getItem('compras:email');
+  const ativo = +sessionStorage.getItem('compras:ativo') || 0;
+  if (k && email) {
+    if (!ativo || Date.now() - ativo > PUB.inatividade * 60000) {
+      ['compras:k', 'compras:email', 'compras:ativo'].forEach((x) => sessionStorage.removeItem(x));
+      if (ativo) { erro.textContent = 'Você saiu por inatividade. Entre de novo.'; erro.hidden = false; }
+    } else {
+      const rawK = Cripto.b64.de(k);
+      abrirPacote(rawK).then((a) => rodar(a, rawK, email)).catch(() => sessionStorage.clear());
+    }
   }
 })();
 </script>

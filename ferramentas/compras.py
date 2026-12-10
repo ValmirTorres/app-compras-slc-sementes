@@ -1,13 +1,16 @@
-"""Ferramentas do app Compras (GitHub Pages + dados cifrados no ramo "dados").
+"""Ferramentas do app Compras (GitHub Pages + dados cifrados num repositório de dados).
 
 Comandos:
+  demo       Cria uma base fictícia (para demonstrar e testar).
   migrar     Converte a base antiga (SQLite do protótipo, com o histórico do SharePoint) em arquivos cifrados.
   construir  Gera o index.html cifrado (a página publicada no GitHub Pages).
-  enviar     Envia os arquivos de dados para o ramo "dados" do repositório, pela API do GitHub.
+  enviar     Envia os arquivos de dados para o ramo "dados" do repositório de dados, pela API do GitHub.
   servidor   Simula o GitHub localmente para testar tudo sem internet.
+  conferir   Confere que tudo o que vai para o GitHub está cifrado e abre com a chave.
 
-Tudo o que é sigiloso fica em .local/ (fora do git): a chave mestra e os dados antes do envio.
-O token do GitHub nunca é gravado em arquivo: vem da variável de ambiente COMPRAS_TOKEN na hora de construir.
+Tudo o que é sigiloso fica em .local/ (fora do git): a chave mestra, o sal dos e-mails e os dados antes do envio.
+O token do GitHub nunca é gravado em arquivo aberto: vem da variável de ambiente COMPRAS_TOKEN e só existe
+dentro da página cifrada.
 """
 from __future__ import annotations
 
@@ -17,10 +20,10 @@ import gzip
 import hashlib
 import json
 import os
+import re
 import secrets
 import shutil
 import sqlite3
-import string
 import sys
 import threading
 import urllib.error
@@ -35,8 +38,11 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 RAIZ = Path(__file__).resolve().parent.parent
 FONTE = RAIZ / "fonte"
 ITER = 600_000
+V = 2  # versão do formato cifrado
+INATIVIDADE_MIN = 30  # sem uso por este tempo, a sessão fecha
 GITHUB_API = "https://api.github.com"
 GITHUB_RAW = "https://raw.githubusercontent.com"
+CAMINHO_DADO = re.compile(r"^(chaves\.json|cadastros\.json\.enc|montagens\.json\.enc|s/\d{4}-\d{2}\.json\.enc|anexos/a_[a-z0-9]+\.enc)$")
 
 
 # ------------------------------------------------------------------ criptografia (igual a fonte/cripto.js)
@@ -44,50 +50,128 @@ def b64(b: bytes) -> str:
     return base64.b64encode(b).decode()
 
 
-def cifrar(k: bytes, dados: bytes) -> dict:
+def aad_arquivo(caminho: str) -> str:
+    """Dado associado: amarra o texto cifrado ao caminho do arquivo."""
+    return f"compras/v{V}/arquivo/{caminho}"
+
+
+AAD_PACOTE = f"compras/v{V}/pacote"
+
+
+def aad_chave(h: str) -> str:
+    return f"compras/v{V}/chave/{h}"
+
+
+def cifrar(k: bytes, dados: bytes, aad: str) -> dict:
     iv = secrets.token_bytes(12)
-    return {"v": 1, "iv": b64(iv), "ct": b64(AESGCM(k).encrypt(iv, dados, None))}
+    return {"v": V, "iv": b64(iv), "ct": b64(AESGCM(k).encrypt(iv, dados, aad.encode()))}
 
 
-def decifrar(k: bytes, obj: dict) -> bytes:
-    return AESGCM(k).decrypt(base64.b64decode(obj["iv"]), base64.b64decode(obj["ct"]), None)
+def decifrar(k: bytes, obj: dict, aad: str) -> bytes:
+    if obj.get("v") != V:
+        raise ValueError("formato desconhecido")
+    return AESGCM(k).decrypt(base64.b64decode(obj["iv"]), base64.b64decode(obj["ct"]), aad.encode())
 
 
-def cifrar_json(k: bytes, dado) -> dict:
-    return cifrar(k, gzip.compress(json.dumps(dado, ensure_ascii=False, separators=(",", ":")).encode(), mtime=0))
+def cifrar_json(k: bytes, dado, aad: str) -> dict:
+    return cifrar(k, gzip.compress(json.dumps(dado, ensure_ascii=False, separators=(",", ":")).encode(), mtime=0), aad)
 
 
-def decifrar_json(k: bytes, obj: dict):
-    return json.loads(gzip.decompress(decifrar(k, obj)))
+def decifrar_json(k: bytes, obj: dict, aad: str):
+    return json.loads(gzip.decompress(decifrar(k, obj, aad)))
 
 
-def embrulhar(k: bytes, senha: str) -> dict:
+def email_hash(email: str, sal: str) -> str:
+    return hashlib.sha256(f"{sal}:{email.strip().lower()}".encode()).hexdigest()
+
+
+def embrulhar(k: bytes, senha: str, h: str) -> dict:
     salt = secrets.token_bytes(16)
     kek = hashlib.pbkdf2_hmac("sha256", senha.encode(), salt, ITER, 32)
-    c = cifrar(kek, k)
+    c = cifrar(kek, k, aad_chave(h))
     return {"salt": b64(salt), "iter": ITER, "iv": c["iv"], "w": c["ct"]}
 
 
-def email_hash(email: str) -> str:
-    return hashlib.sha256(email.strip().lower().encode()).hexdigest()
+def abrir(entrada: dict, senha: str, h: str) -> bytes:
+    kek = hashlib.pbkdf2_hmac("sha256", senha.encode(), base64.b64decode(entrada["salt"]), entrada["iter"], 32)
+    return decifrar(kek, {"v": V, "iv": entrada["iv"], "ct": entrada["w"]}, aad_chave(h))
 
 
 def senha_aleatoria() -> str:
     letras = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-    s = "".join(secrets.choice(letras) for _ in range(14))
-    return f"{s[:4]}-{s[4:8]}-{s[8:]}"
+    s = "".join(secrets.choice(letras) for _ in range(16))
+    return f"{s[:4]}-{s[4:8]}-{s[8:12]}-{s[12:]}"
 
 
-def chave_mestra(pasta: Path, criar: bool = False) -> bytes:
-    arq = pasta / "chave-mestra.txt"
+def chave_mestra(pasta: Path, criar: bool = False) -> tuple[bytes, str]:
+    """Chave mestra (32 bytes) e sal dos e-mails desta instalação. Ficam só em .local/."""
+    arq, arq_sal = pasta / "chave-mestra.txt", pasta / "sal.txt"
     if arq.exists():
-        return base64.b64decode(arq.read_text().strip())
+        k = base64.b64decode(arq.read_text().strip())
+        if len(k) != 32 or not arq_sal.exists():
+            sys.exit(f"{arq} ou {arq_sal} está faltando ou corrompido.")
+        return k, arq_sal.read_text().strip()
     if not criar:
-        sys.exit(f"Chave mestra não encontrada em {arq}. Rode primeiro o comando 'migrar'.")
+        sys.exit(f"Chave mestra não encontrada em {arq}. Rode primeiro 'demo' ou 'migrar'.")
     pasta.mkdir(parents=True, exist_ok=True)
-    k = secrets.token_bytes(32)
+    k, sal = secrets.token_bytes(32), secrets.token_hex(16)
     arq.write_text(b64(k))
-    return k
+    arq_sal.write_text(sal)
+    return k, sal
+
+
+def gravar_base(pasta: Path, k: bytes, sal: str, cad: dict, montagens: list, fatias: dict, acessos: list) -> Path:
+    """Escreve os arquivos cifrados em <pasta>/dados, prontos para 'enviar' ou para o servidor de teste."""
+    dados = pasta / "dados"
+    if dados.exists():
+        shutil.rmtree(dados)
+    (dados / "s").mkdir(parents=True)
+
+    def escrever(caminho, obj):
+        (dados / caminho).write_text(json.dumps(cifrar_json(k, obj, aad_arquivo(caminho)), separators=(",", ":")), encoding="utf-8")
+
+    escrever("cadastros.json.enc", cad)
+    escrever("montagens.json.enc", montagens)
+    for mes, lista in fatias.items():
+        escrever(f"s/{mes}.json.enc", lista)
+    chaves = {}
+    for u, senha in acessos:
+        h = email_hash(u["email"], sal)
+        chaves[h] = embrulhar(k, senha, h)
+    (dados / "chaves.json").write_text(json.dumps(chaves, indent=1), encoding="utf-8")
+    return dados
+
+
+def _preparar_pasta(a) -> tuple[Path, bytes, str]:
+    pasta = Path(a.pasta).resolve()
+    if (pasta / "dados").exists() and not a.substituir:
+        sys.exit(f"{pasta / 'dados'} já existe. Use --substituir para gerar de novo (a chave mestra é mantida).")
+    if a.substituir and (pasta / "servidor").exists():
+        shutil.rmtree(pasta / "servidor")  # o servidor de teste recomeça dos dados novos
+    k, sal = chave_mestra(pasta, criar=True)
+    return pasta, k, sal
+
+
+def _senha_teste() -> str:
+    senha = os.environ.get("COMPRAS_SENHA_TESTE", "")
+    if len(senha) < 12:
+        sys.exit("Defina COMPRAS_SENHA_TESTE (12 caracteres ou mais) com a senha das contas de teste.")
+    return senha
+
+
+# ------------------------------------------------------------------ demo
+def demo(a):
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import demo as base_demo  # noqa: PLC0415
+
+    pasta, k, sal = _preparar_pasta(a)
+    cad, montagens, fatias, pessoas = base_demo.gerar()
+    senha = _senha_teste()
+    dados = gravar_base(pasta, k, sal, cad, montagens, fatias, [(u, senha) for u in pessoas])
+    print(f"Base fictícia: {sum(map(len, fatias.values()))} solicitações, {len(pessoas)} pessoas com acesso "
+          f"(senha de COMPRAS_SENHA_TESTE). Dados cifrados em {dados}")
+    for u in pessoas:
+        print(f"  {u['email']:28} {u['nome']} ({u['papel']})")
 
 
 # ------------------------------------------------------------------ migrar
@@ -106,18 +190,19 @@ def _num(v):
     return int(f) if f.is_integer() else f
 
 
+RE_COBRAR = re.compile(r"(?:cobrar|cobrado|cobran[çc]a)\s+(?:no|do|ao)?\s*centro\s+([A-Za-z0-9]+)", re.I)
+RE_PARA = re.compile(r"^\s*solicitante\s*:\s*([^-\n]+?)\s*(?:-|$)", re.I)
+
+
 def migrar(a):
-    pasta = Path(a.pasta).resolve()
-    dados = pasta / "dados"
-    if dados.exists() and not a.substituir:
-        sys.exit(f"{dados} já existe. Use --substituir para gerar de novo (a chave mestra é mantida).")
-    k = chave_mestra(pasta, criar=True)
+    pasta, k, sal = _preparar_pasta(a)
     db = sqlite3.connect(a.db)
     db.row_factory = sqlite3.Row
     q = lambda sql: db.execute(sql).fetchall()  # noqa: E731
 
     deps = {r["id"]: r["nome"] for r in q("select * from departamentos")}
     centros = {r["id"]: r["codigo"] for r in q("select * from centros")}
+    codigos = {c.upper() for c in centros.values()}
     unidades = {r["id"]: r["sigla"] for r in q("select * from unidades")}
     motivos = {r["id"]: r["nome"] for r in q("select * from motivos_atraso")}
 
@@ -133,32 +218,23 @@ def migrar(a):
                          "ativo": False, "trocar": True})
 
     acessos = []  # (usuario, senha)
-    def dar_acesso(nome, email, papel, senha=None, dep=None):
+
+    def dar_acesso(nome, email, papel, senha=None):
         email = email.strip().lower()
         u = next((x for x in usuarios if x["email"] == email), None) \
             or next((x for x in usuarios if x["nome"].lower() == nome.lower()), None)
         if not u:
-            u = {"id": f"u_n{len(usuarios) + 1}", "nome": nome, "cargo": None, "dep": dep}
+            u = {"id": f"u_n{len(usuarios) + 1}", "nome": nome, "cargo": None, "dep": None}
             usuarios.append(u)
-        u.update(email=email, papel=papel, ativo=True, trocar=True)
-        if dep:
-            u["dep"] = dep
+        u.update(email=email, papel=papel, ativo=True, trocar=senha is None)
         acessos.append((u, senha or senha_aleatoria()))
 
     if a.admin_email:
         dar_acesso(a.admin_nome or a.admin_email.split("@")[0], a.admin_email, "admin")
     if a.teste:
-        senha = os.environ.get("COMPRAS_SENHA_TESTE")
-        if not senha:
-            sys.exit("Para --teste, defina COMPRAS_SENHA_TESTE com a senha das contas de teste.")
+        senha = _senha_teste()
         dar_acesso("Administrador (teste)", "admin@exemplo.com", "admin", senha)
         dar_acesso("Comprador (teste)", "compras@exemplo.com", "suprimentos", senha)
-        # um solicitante real do histórico, para ver a visão de quem pede
-        top = q("select solicitante_id, count(*) n from solicitacoes group by 1 order by n desc limit 1")[0]
-        nome = next(x["nome"] for x in usuarios if x["id"] == f"u_{top['solicitante_id']}")
-        dar_acesso(nome, "solicitante@exemplo.com", "solicitante", senha)
-        for u, _ in acessos:
-            u["trocar"] = False
 
     itens = {r["solicitacao_id"]: r for r in q("select * from itens")}
     hist = defaultdict(list)
@@ -166,6 +242,7 @@ def migrar(a):
         hist[r["solicitacao_id"]].append({"em": _hora(r["criado_em"]), "por": f"u_{r['autor_id']}" if r["autor_id"] else None,
                                           "tipo": r["tipo"], "txt": r["texto"]})
     fatias = defaultdict(list)
+    consolidados = defaultdict(int)
     for s in q("select * from solicitacoes order by criado_em, id"):
         i = itens[s["id"]]
         criado = _hora(s["criado_em"])
@@ -185,7 +262,18 @@ def migrar(a):
             "data_rec": _dia(i["data_recebimento"]), "cancelada": bool(i["cancelado"]), "motivo_canc": i["motivo_cancelamento"],
             "anexos": [], "hist": hist.get(s["id"], []),
         }
-        fatias[criado[:7]].append({k: v for k, v in reg.items() if v is not None and v != "" or k in ("anexos", "hist")})
+        # o que a lista do SharePoint deixava em "Qualquer outra informação" vira campo próprio
+        obs = reg["obs"] or ""
+        if (m := RE_COBRAR.search(obs)) and m.group(1).upper() in codigos and m.group(1).upper() != (reg["centro"] or "").upper():
+            reg["cobrar"] = m.group(1).upper()
+            consolidados["centro de custo"] += 1
+        if m := RE_PARA.search(obs):
+            reg["para"] = m.group(1).strip().title()
+            consolidados["pedido para outra pessoa"] += 1
+        if not reg["link"] and (m := re.search(r"https?://\S+", obs)):
+            reg["link"] = m.group(0)
+            consolidados["link de referência"] += 1
+        fatias[criado[:7]].append({k2: v for k2, v in reg.items() if (v is not None and v != "") or k2 in ("anexos", "hist")})
 
     cad = {
         "usuarios": usuarios,
@@ -195,20 +283,11 @@ def migrar(a):
         "motivos": [{"nome": r["nome"], "ativo": bool(r["ativo"])} for r in q("select * from motivos_atraso order by id")],
         "parametros": {r["chave"]: int(r["valor"]) for r in q("select * from config") if str(r["valor"]).isdigit()},
     }
-
-    if dados.exists():
-        shutil.rmtree(dados)
-    (dados / "s").mkdir(parents=True)
-    escrever = lambda p, obj: (dados / p).write_text(json.dumps(obj, separators=(",", ":")), encoding="utf-8")  # noqa: E731
-    escrever("cadastros.json.enc", cifrar_json(k, cad))
-    escrever("montagens.json.enc", cifrar_json(k, []))
-    for mes, lista in fatias.items():
-        escrever(f"s/{mes}.json.enc", cifrar_json(k, lista))
-    chaves = {email_hash(u["email"]): embrulhar(k, senha) for u, senha in acessos}
-    (dados / "chaves.json").write_text(json.dumps(chaves, indent=1), encoding="utf-8")
-
+    dados = gravar_base(pasta, k, sal, cad, [], fatias, acessos)
     print(f"Pronto: {sum(map(len, fatias.values()))} solicitações em {len(fatias)} arquivos, "
           f"{len(usuarios)} pessoas, {len(acessos)} com acesso. Dados cifrados em {dados}")
+    if consolidados:
+        print("Tirado das observações para campos próprios: " + ", ".join(f"{n} ({q2})" for n, q2 in consolidados.items()))
     if acessos and not a.teste:
         print("\nSenha provisória (anote e troque no primeiro acesso; ela não é mostrada de novo):")
         for u, senha in acessos:
@@ -216,25 +295,37 @@ def migrar(a):
 
 
 # ------------------------------------------------------------------ construir
+def _origem(url: str) -> str:
+    u = urllib.parse.urlparse(url)
+    return f"{u.scheme}://{u.netloc}"
+
+
+def _sha(txt: str) -> str:
+    return "'sha256-" + b64(hashlib.sha256(txt.encode()).digest()) + "'"
+
+
+def _token_da_pagina(k: bytes, saida: Path) -> str:
+    try:
+        atual = saida.read_text(encoding="utf-8")
+        marca = '<script id="pacote" type="application/json">'
+        ini = atual.index(marca) + len(marca)
+        return decifrar_json(k, json.loads(atual[ini:atual.index("</script>", ini)]), AAD_PACOTE)["config"]["token"]
+    except (ValueError, KeyError, OSError):
+        return ""
+
+
 def construir(a):
     pasta = Path(a.pasta).resolve()
-    k = chave_mestra(pasta)
-    token = os.environ.get("COMPRAS_TOKEN", "").strip()
+    k, sal = chave_mestra(pasta)
     saida = Path(a.saida).resolve()
-    if not token and saida.exists():  # atualização: reaproveita o token que já está (cifrado) na página atual
-        try:
-            atual = saida.read_text(encoding="utf-8")
-            marca = '<script id="pacote" type="application/json">'
-            ini = atual.index(marca) + len(marca)
-            token = decifrar_json(k, json.loads(atual[ini:atual.index("</script>", ini)]))["config"]["token"]
-            print("Usando o token que já estava na página atual.")
-        except (ValueError, KeyError):
-            token = ""
+    token = os.environ.get("COMPRAS_TOKEN", "").strip()
+    if not token and saida.exists() and (token := _token_da_pagina(k, saida)):
+        print("Usando o token que já estava na página atual.")
     if not token:
         sys.exit("Defina a variável de ambiente COMPRAS_TOKEN com o token do GitHub (só para esta janela do terminal).")
     js = "\n".join((FONTE / f).read_text(encoding="utf-8") for f in ("armazenamento.js", "regras.js", "app.js"))
-    pacote = cifrar_json(k, {"js": js, "config": {"token": token}})
-    publico = {"repo": a.repo, "ramo": a.ramo, "api": a.api, "raw": a.raw}
+    pacote = cifrar_json(k, {"js": js, "config": {"token": token}}, AAD_PACOTE)
+    publico = {"repo": a.repo, "ramo": a.ramo, "api": a.api, "raw": a.raw, "sal": sal, "inatividade": INATIVIDADE_MIN}
     arq_chaves = pasta / "dados" / "chaves.json"
     chaves = json.loads(arq_chaves.read_text(encoding="utf-8")) if arq_chaves.exists() else {}
 
@@ -250,8 +341,64 @@ def construir(a):
         assert html.count(marca) == 1, marca
         assert "</script" not in valor.lower() and "</style" not in valor.lower(), marca
         html = html.replace(marca, valor)
-    saida.write_text(html, encoding="utf-8")
-    print(f"Página gerada: {saida} ({len(html) // 1024} KB). Repositório de dados: {a.repo}, ramo {a.ramo}.")
+
+    # Política de segurança: só rodam os scripts desta página (conferidos por hash), só conversa com o GitHub,
+    # nada de formulários enviados para fora, nada de plugins ou molduras.
+    scripts = re.findall(r"<script>(.*?)</script>", html, re.S)
+    conexoes = " ".join(sorted({_origem(a.api), _origem(a.raw)}))
+    csp = ("default-src 'none'; "
+           f"script-src {' '.join(_sha(s) for s in [*scripts, js])}; "
+           "style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
+           f"img-src data: blob:; connect-src {conexoes}; base-uri 'none'; form-action 'none'; object-src 'none'")
+    html = html.replace("<!--CSP-->", f'<meta http-equiv="Content-Security-Policy" content="{csp}">', 1)
+    saida.write_text(html, encoding="utf-8", newline="\n")
+    print(f"Página gerada: {saida} ({len(html) // 1024} KB). Dados em {a.repo}, ramo {a.ramo}.")
+
+
+# ------------------------------------------------------------------ conferir
+def conferir(a):
+    """Lê tudo o que iria para o GitHub e confirma: só texto cifrado, que abre com a chave certa no lugar certo."""
+    pasta = Path(a.pasta).resolve()
+    k, sal = chave_mestra(pasta)
+    problemas = []
+    alvos = [pasta / "servidor"] if (pasta / "servidor").exists() else []
+    alvos.append(pasta / "dados")
+    for raiz in alvos:
+        for p in sorted(raiz.rglob("*")):
+            if not p.is_file():
+                continue
+            caminho = p.relative_to(raiz).as_posix()
+            if not CAMINHO_DADO.match(caminho):
+                problemas.append(f"arquivo inesperado: {raiz.name}/{caminho}")
+                continue
+            obj = json.loads(p.read_text(encoding="utf-8"))
+            if caminho == "chaves.json":
+                for h, e in obj.items():
+                    if set(e) != {"salt", "iter", "iv", "w"} or e["iter"] < ITER or not re.fullmatch(r"[0-9a-f]{64}", h):
+                        problemas.append(f"{raiz.name}/chaves.json: entrada fora do padrão")
+                continue
+            try:
+                decifrar(k, obj, aad_arquivo(caminho))
+            except Exception:  # noqa: BLE001
+                problemas.append(f"não abre (ou foi trocado de lugar): {raiz.name}/{caminho}")
+            texto = p.read_text(encoding="utf-8")
+            if set(json.loads(texto)) != {"v", "iv", "ct"}:
+                problemas.append(f"tem campos abertos além do texto cifrado: {raiz.name}/{caminho}")
+    pagina = Path(a.pagina).resolve() if a.pagina else None
+    if pagina and pagina.exists():
+        html = pagina.read_text(encoding="utf-8")
+        if "Content-Security-Policy" not in html:
+            problemas.append("página sem política de segurança (CSP)")
+        if os.environ.get("COMPRAS_TOKEN") and os.environ["COMPRAS_TOKEN"] in html:
+            problemas.append("o token aparece aberto na página!")
+        for palavra in ("Dados.todas", "PAGINAS", "token\":"):
+            if palavra in html:
+                problemas.append(f"trecho do app aparece aberto na página: {palavra}")
+    if problemas:
+        print("PROBLEMAS:\n  " + "\n  ".join(problemas))
+        sys.exit(1)
+    print(f"Tudo certo: {sum(1 for r in alvos for p in r.rglob('*') if p.is_file())} arquivos de dados cifrados e "
+          f"amarrados ao seu caminho{'; página com CSP e sem nada aberto' if pagina else ''}.")
 
 
 # ------------------------------------------------------------------ enviar
@@ -272,11 +419,13 @@ def enviar(a):
         sys.exit("Defina a variável de ambiente COMPRAS_TOKEN.")
     dados = Path(a.pasta).resolve() / "dados"
     if not dados.exists():
-        sys.exit(f"Nada para enviar em {dados}. Rode 'migrar' antes.")
+        sys.exit(f"Nada para enviar em {dados}. Rode 'demo' ou 'migrar' antes.")
     base = f"{a.api}/repos/{a.repo}"
     st, ref = _gh("GET", f"{base}/git/ref/heads/{a.ramo}", token)
     if st == 200 and not a.substituir:
-        sys.exit(f"O ramo '{a.ramo}' já existe no GitHub. Para apagar os dados de lá e enviar os locais, use --substituir.")
+        sys.exit(f"O ramo '{a.ramo}' já existe no GitHub. Para trocar os dados de lá pelos locais, use --substituir.")
+    if st == 409:
+        sys.exit("O repositório de dados está vazio. Crie-o com 'Add a README' marcado e tente de novo.")
     arquivos = sorted(p for p in dados.rglob("*") if p.is_file())
     arvore = []
     for p in arquivos:
@@ -288,15 +437,16 @@ def enviar(a):
     st, t = _gh("POST", f"{base}/git/trees", token, {"tree": arvore})
     if st != 201:
         sys.exit(f"Falha ao montar a árvore: {st} {t}")
-    st, c = _gh("POST", f"{base}/git/commits", token, {"message": "Dados iniciais (cifrados)", "tree": t["sha"], "parents": []})
+    pais = [ref["object"]["sha"]] if isinstance(ref, dict) and ref.get("object") else []
+    st, c = _gh("POST", f"{base}/git/commits", token, {"message": "Dados (cifrados)", "tree": t["sha"], "parents": pais})
     if st != 201:
         sys.exit(f"Falha ao criar o commit: {st} {c}")
-    if ref and isinstance(ref, dict) and ref.get("object"):
-        st, r = _gh("PATCH", f"{base}/git/refs/heads/{a.ramo}", token, {"sha": c["sha"], "force": True})
+    if pais:  # avança o ramo sem reescrever o histórico (funciona com a regra que bloqueia force push)
+        st, r = _gh("PATCH", f"{base}/git/refs/heads/{a.ramo}", token, {"sha": c["sha"], "force": False})
     else:
         st, r = _gh("POST", f"{base}/git/refs", token, {"ref": f"refs/heads/{a.ramo}", "sha": c["sha"]})
     if st not in (200, 201):
-        sys.exit(f"Falha ao criar o ramo: {st} {r}")
+        sys.exit(f"Falha ao atualizar o ramo: {st} {r}")
     print(f"\n{len(arquivos)} arquivos enviados para o ramo '{a.ramo}' de {a.repo}.")
 
 
@@ -318,7 +468,7 @@ class GitFalso:
         self.head = self._commit(arvore)
 
     def _blob(self, dado: bytes) -> str:
-        sha = hashlib.sha1(b"blob %d\0" % len(dado) + dado).hexdigest()
+        sha = hashlib.sha1(b"blob %d\0" % len(dado) + dado).hexdigest()  # noqa: S324 (é o formato do git)
         self.blobs[sha] = dado
         return sha
 
@@ -423,6 +573,8 @@ def servidor(a):
                 self.end_headers()
                 self.wfile.write(dado)
                 return None
+            if urllib.parse.urlparse(self.path).path not in ("/", "/index.html"):
+                return self._json(404, {"message": "Not Found"})  # só a página; nada de listar a pasta .local
             return super().do_GET()
 
         def do_PUT(self):  # noqa: N802
@@ -438,6 +590,10 @@ def main():
     p.add_argument("--pasta", default=str(RAIZ / ".local"), help="pasta local com a chave mestra e os dados (padrão: .local)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
+    d = sub.add_parser("demo", help="cria uma base fictícia (senha das contas em COMPRAS_SENHA_TESTE)")
+    d.add_argument("--substituir", action="store_true")
+    d.set_defaults(f=demo)
+
     m = sub.add_parser("migrar", help="converte a base antiga em dados cifrados")
     m.add_argument("--db", required=True, help="arquivo SQLite do protótipo (controle_rc.db)")
     m.add_argument("--admin-email", help="e-mail de quem administra o app (recebe senha provisória)")
@@ -446,9 +602,9 @@ def main():
     m.add_argument("--substituir", action="store_true")
     m.set_defaults(f=migrar)
 
-    for nome, f, ajuda in (("construir", construir, "gera o index.html cifrado"), ("enviar", enviar, "envia os dados ao ramo de dados")):
+    for nome, f, ajuda in (("construir", construir, "gera o index.html cifrado"), ("enviar", enviar, "envia os dados ao repositório de dados")):
         c = sub.add_parser(nome, help=ajuda)
-        c.add_argument("--repo", required=True, help="dono/nome do repositório, ex.: ValmirTorres/app-compras-slc-sementes")
+        c.add_argument("--repo", required=True, help="dono/nome do repositório de DADOS, ex.: DONO/app-compras-dados")
         c.add_argument("--ramo", default="dados")
         c.add_argument("--api", default=GITHUB_API)
         c.add_argument("--raw", default=GITHUB_RAW)
@@ -457,6 +613,10 @@ def main():
         else:
             c.add_argument("--substituir", action="store_true")
         c.set_defaults(f=f)
+
+    v = sub.add_parser("conferir", help="confere que os dados e a página estão cifrados")
+    v.add_argument("--pagina", default=str(RAIZ / "index.html"))
+    v.set_defaults(f=conferir)
 
     s = sub.add_parser("servidor", help="simula o GitHub localmente")
     s.add_argument("--porta", type=int, default=5080)
