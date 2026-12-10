@@ -47,7 +47,13 @@ Pré-requisitos: Python 3.11+ com `pip install cryptography`, e Git.
    - Repository access: *Only select repositories*, só o repositório de **dados**.
    - Permissions → Repository permissions → **Contents: Read and write**. Nada mais.
    - Validade: a maior que a empresa permitir. Anote a data para trocar antes de vencer.
-4. **Gere os dados a partir do histórico.** Num terminal PowerShell, na pasta deste repositório:
+4. **Jeito rápido, com dados fictícios:** o script abaixo gera a base fictícia com você como administrador, pede o token sem mostrá-lo, envia os dados, constrói, confere e publica a página. Ele substitui os passos 4 a 6.
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\ferramentas\publicar.ps1 -RepoDados DONO/app-compras-dados -RepoSite DONO/app-compras-slc-sementes -AdminEmail SEU.EMAIL@empresa -AdminNome "Seu Nome"
+   ```
+   Para republicar só a página depois de mudar o código, troque `-AdminEmail …` por `-SoPagina`.
+
+   **Com os dados reais:** gere os dados a partir do histórico. Num terminal PowerShell, na pasta deste repositório:
    ```powershell
    python ferramentas\compras.py migrar --db ..\controle-rc\instance\controle_rc.db --admin-email SEU.EMAIL@empresa --admin-nome "Seu Nome"
    ```

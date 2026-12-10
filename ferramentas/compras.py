@@ -164,14 +164,28 @@ def demo(a):
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import demo as base_demo  # noqa: PLC0415
 
+    if not a.admin_email and not os.environ.get("COMPRAS_SENHA_TESTE"):
+        sys.exit("Informe --admin-email (para publicar) ou defina COMPRAS_SENHA_TESTE (para testar localmente).")
     pasta, k, sal = _preparar_pasta(a)
     cad, montagens, fatias, pessoas = base_demo.gerar()
-    senha = _senha_teste()
-    dados = gravar_base(pasta, k, sal, cad, montagens, fatias, [(u, senha) for u in pessoas])
-    print(f"Base fictícia: {sum(map(len, fatias.values()))} solicitações, {len(pessoas)} pessoas com acesso "
-          f"(senha de COMPRAS_SENHA_TESTE). Dados cifrados em {dados}")
-    for u in pessoas:
-        print(f"  {u['email']:28} {u['nome']} ({u['papel']})")
+    # contas fictícias só ganham senha quando há senha de teste; publicado, só o administrador entra
+    acessos = [(u, _senha_teste()) for u in pessoas] if os.environ.get("COMPRAS_SENHA_TESTE") else []
+    admin = None
+    if a.admin_email:
+        email = a.admin_email.strip().lower()
+        if "@" not in email:
+            sys.exit("--admin-email inválido.")
+        admin = {"id": "u_admin", "nome": a.admin_nome or email.split("@")[0], "email": email, "cargo": "Administrador",
+                 "dep": None, "papel": "admin", "ativo": True, "trocar": True}
+        cad["usuarios"].append(admin)
+        acessos.append((admin, senha_aleatoria()))
+    dados = gravar_base(pasta, k, sal, cad, montagens, fatias, acessos)
+    print(f"Base fictícia: {sum(map(len, fatias.values()))} solicitações, {len(acessos)} com acesso. Dados cifrados em {dados}")
+    for u, _ in acessos:
+        if u is not admin:
+            print(f"  {u['email']:28} {u['nome']} ({u['papel']}), senha de COMPRAS_SENHA_TESTE")
+    if admin:
+        print(f"\nSenha provisória de {admin['email']} (anote; troque no primeiro acesso; ela não é mostrada de novo):\n  {acessos[-1][1]}")
 
 
 # ------------------------------------------------------------------ migrar
@@ -592,6 +606,8 @@ def main():
 
     d = sub.add_parser("demo", help="cria uma base fictícia (senha das contas em COMPRAS_SENHA_TESTE)")
     d.add_argument("--substituir", action="store_true")
+    d.add_argument("--admin-email", help="e-mail de quem administra o app publicado (recebe senha provisória)")
+    d.add_argument("--admin-nome", help="nome de quem administra")
     d.set_defaults(f=demo)
 
     m = sub.add_parser("migrar", help="converte a base antiga em dados cifrados")
