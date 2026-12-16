@@ -465,6 +465,7 @@ PAGINAS.s = ([sid]) => {
   const c = cad();
   const mont = Dados.montagens().find((m) => m.itens.includes(s.id));
   const antes = comprasAnteriores(s);
+  const unNome = c.unidades?.find((x) => x.sigla === s.un)?.nome;
 
   // próximo passo do comprador
   let nx = { k: null, txt: '' };
@@ -580,23 +581,36 @@ PAGINAS.s = ([sid]) => {
 
   return `<a class="back" href="${sup ? '#/compras' : '#/minhas'}">← ${sup ? 'Compras' : 'Minhas solicitações'}</a>
   <div class="head" style="margin-bottom:24px"><div><h1>${esc(s.titulo)}</h1>
-    <p class="sub"><b>${esc(nomeDe(s.por))}</b> · ${esc(s.dep)}${s.centro !== s.dep ? ` · ${esc(s.centro)}` : ''} · precisa até <b>${dataCurta(s.precisa)}</b></p>
     <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:12px">${chipStatus(s)} ${chipPrazo(s)} ${alta(s)}${s.origem === 'sharepoint' ? ' <span class="tag t-mont" style="margin:0">SharePoint</span>' : ''}</div></div></div>
   <div class="det"><div class="col">
     <section class="card pad">${track(s, { big: true })}</section>
     ${banner}
-    <section class="card pad"><h2 style="margin-bottom:16px">Item</h2><ul class="items"><li class="${s.cancelada ? 'cancel' : ''}">
-      <div><div class="nome">${esc(s.titulo)}</div>
-        <div class="spec">${esc(qtdTexto(s))}${s.marca ? ` · ${esc(s.marca)}` : ''}${s.sap ? ` · SAP ${esc(s.sap)}` : ''}${urlSegura(s.link) ? ` · <a href="${esc(urlSegura(s.link))}" target="_blank" rel="noopener noreferrer">referência</a>` : ''}</div>
-        ${s.desc ? `<div class="spec">${esc(s.desc)}</div>` : ''}</div>
-      <div class="val">${s.preco != null ? `<b>${moeda(R.valor(s))}</b><span class="tiny muted num">${s.oc_valor != null ? 'estimado · ' : ''}${moeda(s.preco)} / ${esc(s.un)}</span>` : '<span class="tiny muted">Sem preço estimado</span>'}${valorPedidoHtml(s)}</div>
-      <div class="trk">${trk}</div></li></ul></section>
+    <section class="card pad ficha${s.cancelada ? ' cancel' : ''}"><div class="ficha-top"><div style="min-width:0"><span class="kicker">Item</span>
+        <div class="ficha-item">${esc(s.titulo)}</div>
+        <div class="ficha-qtd"><b class="num">${esc(numero(s.qtd))}</b> ${esc(s.un)}${s.emb ? ` de ${esc(s.emb)}` : ''}${unNome ? ` <span>· ${esc(unNome)}</span>` : ''}</div></div>
+      <div class="val">${s.preco != null ? `<b>${moeda(R.valor(s))}</b><span class="tiny muted num">${s.oc_valor != null ? 'estimado · ' : ''}${moeda(s.preco)} / ${esc(s.un)}</span>` : '<span class="tiny muted">Sem preço estimado</span>'}${valorPedidoHtml(s)}</div></div>
+      <dl class="ficha-grid">
+        <div><dt>Quem pediu</dt><dd>${esc(nomeDe(s.por))}${s.para ? `<small>Para: ${esc(s.para)}</small>` : ''}</dd></div>
+        <div><dt>Setor</dt><dd>${esc(s.dep)}</dd></div>
+        <div><dt>Fazenda (centro)</dt><dd>${esc(s.centro)}${centroDe(s.centro)?.descricao ? `<small>${esc(centroDe(s.centro).descricao)}</small>` : ''}</dd></div>
+        <div><dt>Precisa até</dt><dd>${dataCurta(s.precisa)}<small>Prioridade ${esc(R.PRIO[s.prio] || '')}</small></dd></div>
+        <div><dt>Categoria</dt><dd>${esc(s.cat)}</dd></div>
+        ${s.cobrar ? `<div><dt>Cobrar no centro</dt><dd>${esc(s.cobrar)}<small>diferente do de entrega</small></dd></div>` : ''}
+        <div><dt>Código SAP</dt><dd class="num">${s.sap ? esc(s.sap) : '<span class="muted">Não informado</span>'}</dd></div>
+      </dl>
+      <div class="ficha-spec"><span class="lbl">Especificação</span>${s.marca || s.desc || urlSegura(s.link)
+        ? `${s.marca ? `<p><b>Marca e modelo:</b> ${esc(s.marca)}</p>` : ''}${s.desc ? `<p style="white-space:pre-wrap">${esc(s.desc)}</p>` : ''}${urlSegura(s.link) ? `<p><a href="${esc(urlSegura(s.link))}" target="_blank" rel="noopener noreferrer">Abrir link de referência</a></p>` : ''}`
+        : '<p class="muted">Nenhuma: só o nome do item.</p>'}</div>
+      <div class="trk">${trk}</div></section>
+    <section class="card pad" id="historico"><h2 style="margin-bottom:8px">Conversa e histórico</h2>
+      <form data-acao="comentar" class="stack-sm" style="margin:12px 0 8px">${H()}<textarea name="texto" rows="2" placeholder="Escreva para ${sup && !dono ? 'o solicitante' : 'o comprador'}" aria-label="Comentário"></textarea>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:space-between;align-items:center"><input type="file" name="arquivo" aria-label="Anexar arquivo"><button class="btn">Comentar</button></div></form>
+      <ul class="timeline">${[...(s.hist || [])].reverse().map((h) => `<li class="${h.tipo}"><span class="av ${h.por ? '' : 'sys'}">${h.por ? esc(iniciais(nomeDe(h.por))) : '·'}</span><div>
+        <div class="who"><b>${h.por ? esc(nomeDe(h.por)) : 'Sistema'}</b> · ${dataHora(h.em)}${h.tipo === 'pendencia' ? ' · devolveu para ajuste' : h.tipo === 'resposta' ? ' · ajustou e reenviou' : ''}</div>
+        <div class="txt">${esc(h.txt)}</div></div></li>`).join('')}</ul></section>
     <section class="card pad"><h2 style="margin-bottom:20px">Sobre a solicitação</h2><dl class="kv">
       <dt>Por que comprar</dt><dd>${esc(s.just)}</dd>
       ${s.impactos ? `<dt>Se atrasar</dt><dd>${esc(s.impactos)}</dd>` : ''}${s.obs ? `<dt>Observações</dt><dd>${esc(s.obs)}</dd>` : ''}
-      ${s.para ? `<dt>Para quem</dt><dd>${esc(s.para)}</dd>` : ''}
-      <dt>Entregar em</dt><dd>${esc(rotuloCentro(s.centro))} · ${esc(s.cat)}</dd>
-      ${s.cobrar ? `<dt>Cobrar em</dt><dd><b>${esc(rotuloCentro(s.cobrar))}</b> <span class="muted small">(centro de custo diferente do de entrega)</span></dd>` : ''}
       ${s.forn_sug ? `<dt>Fornecedor sugerido</dt><dd>${esc(s.forn_sug)}</dd>` : ''}
       <dt>Responsável</dt><dd>${s.resp ? esc(nomeDe(s.resp)) : 'Ninguém assumiu ainda'}</dd>
       ${sup && slaRc != null ? `<dt>Prazo da RC</dt><dd>${slaRc ? `<span class="pz pz-no_prazo">Criada em até ${R.param(c, 'sla_rc_dias')} dias</span>` : `<span class="pz pz-atrasada">Passou de ${R.param(c, 'sla_rc_dias')} dias</span>`}</dd>` : ''}
@@ -611,12 +625,6 @@ PAGINAS.s = ([sid]) => {
       ${antes.map((x) => `<tr class="link-row" data-href="#/s/${x.id}"><td><a href="#/s/${x.id}">${dataCurta(x.criado)}</a></td>${sup ? `<td>${esc(nomeDe(x.por))}</td>` : ''}
         <td class="n num">${esc(qtdTexto(x))}</td><td class="n num">${x.preco != null ? moeda(x.preco) : '—'}</td><td>${esc(x.forn || x.forn_sug || '—')}</td>
         <td class="num tiny">${x.rc ? `RC ${esc(x.rc)}` : '—'}${x.oc ? `<br>Pedido ${esc(x.oc)}` : ''}</td><td>${chipPrazo(x)}</td></tr>`).join('')}</tbody></table></div></section>` : ''}
-    <section class="card pad" id="historico"><h2 style="margin-bottom:8px">Conversa e histórico</h2>
-      <form data-acao="comentar" class="stack-sm" style="margin:12px 0 8px">${H()}<textarea name="texto" rows="2" placeholder="Escreva para ${sup && !dono ? 'o solicitante' : 'o comprador'}" aria-label="Comentário"></textarea>
-        <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:space-between;align-items:center"><input type="file" name="arquivo" aria-label="Anexar arquivo"><button class="btn">Comentar</button></div></form>
-      <ul class="timeline">${[...(s.hist || [])].reverse().map((h) => `<li class="${h.tipo}"><span class="av ${h.por ? '' : 'sys'}">${h.por ? esc(iniciais(nomeDe(h.por))) : '·'}</span><div>
-        <div class="who"><b>${h.por ? esc(nomeDe(h.por)) : 'Sistema'}</b> · ${dataHora(h.em)}${h.tipo === 'pendencia' ? ' · devolveu para ajuste' : h.tipo === 'resposta' ? ' · ajustou e reenviou' : ''}</div>
-        <div class="txt">${esc(h.txt)}</div></div></li>`).join('')}</ul></section>
   </div><aside class="rail">${lado}</aside></div>`;
 };
 
@@ -627,6 +635,7 @@ const ABAS = {
   entrega: ['Entrega', 'Pedidos emitidos. Mantenha a previsão em dia; o solicitante confirma quando chegar.'],
   devolvidas: ['Devolvidas', 'Com o solicitante para ajuste.'],
 };
+const NOME_URG = { atrasada: 'Atrasada', critica: 'Prazo curto', apertada: 'Apertada', ok: 'Com folga' };
 const FOCOS = { atrasadas: 'Atrasadas', justificar: 'Atraso sem justificativa', problemas: 'Problema na entrega' };
 const noFoco = (s, f) => (f === 'atrasadas' ? R.prazo(s).situacao === 'atrasada' : f === 'justificar' ? R.precisaJustificar(s) : f === 'problemas' ? R.problema(s) : true);
 function filtrar(lista, q) {
@@ -672,7 +681,18 @@ PAGINAS.compras = (_, q) => {
   if (!comprador()) return PAGINAS.minhas([], {});
   const pz = prazosAtuais();
   const ord = R.ordemUrgencia(pz);
-  let abertas = filtrar(Dados.todas().filter(R.aberta), q);
+  // Filtros da tabela: [chave no endereço, nome, valor da linha, rótulo do valor, ordem fixa]
+  const FS = [
+    ['centro', 'Fazenda', (s) => s.centro, (v) => rotuloCentro(v)],
+    ['dep', 'Setor', (s) => s.dep, (v) => v],
+    ['por', 'Quem pediu', (s) => s.por, (v) => nomeDe(v)],
+    ['urg', 'Urgência', (s) => R.urgencia(s, pz).nivel, (v) => NOME_URG[v] || v, Object.keys(NOME_URG)],
+    ['prio', 'Prioridade', (s) => s.prio, (v) => R.PRIO[v] || v, Object.keys(R.PRIO)],
+    ['cat', 'Categoria', (s) => s.cat, (v) => v, ['OPEX', 'CAPEX']],
+  ];
+  const passa = (s, exceto) => FS.every(([k, , g]) => k === exceto || !q[k] || String(g(s) ?? '') === q[k]);
+  const base = filtrar(Dados.todas().filter(R.aberta), { q: q.q });
+  let abertas = base.filter((s) => passa(s));
   const foco = FOCOS[q.foco] ? q.foco : null;
   const alertas = Object.entries(FOCOS).map(([k, n]) => [k, n, abertas.filter((s) => noFoco(s, k)).length]);
   abertas = abertas.filter((s) => noFoco(s, foco));
@@ -683,10 +703,27 @@ PAGINAS.compras = (_, q) => {
     if (e === 'pendente') L.montar.push(s); else if (e === 'rc') L.suprimentos.push(s); else if (e === 'oc') L.entrega.push(s);
   }
   const aba = ABAS[q.aba] ? q.aba : 'montar';
-  const filtros = { q: q.q, centro: q.centro, dep: q.dep };
+  const filtros = { q: q.q, ...Object.fromEntries(FS.map(([k]) => [k, q[k]])) };
+  const etapaDe = (s) => (s.pend ? 'devolvidas' : { pendente: 'montar', rc: 'suprimentos', oc: 'entrega' }[R.etapaItem(s)]);
+  const chip = ([k, nome, g, rot, ordem]) => {
+    const ls = base.filter((s) => etapaDe(s) === aba && noFoco(s, foco) && passa(s, k));
+    const cont = new Map();
+    for (const s of ls) { const v = String(g(s) ?? ''); if (v) cont.set(v, (cont.get(v) || 0) + 1); }
+    const atual = q[k] || '';
+    if (atual && !cont.has(atual)) cont.set(atual, 0);
+    const vals = ordem ? ordem.filter((v) => cont.has(v)) : [...cont.keys()].sort((a, b) => String(rot(a)).localeCompare(String(rot(b)), 'pt'));
+    const ir2 = (v) => link('/compras', { aba, foco, ...filtros, [k]: v });
+    return `<details class="fchip${atual ? ' on' : ''}"><summary>${nome}${atual ? `: <b>${esc(rot(atual))}</b>` : ''}</summary><div class="fmenu" role="menu" aria-label="${nome}">
+      <a role="menuitemradio" aria-checked="${!atual}" href="${ir2('')}"><span>Todos</span><span class="n">${ls.length}</span></a>
+      ${vals.map((v) => `<a role="menuitemradio" aria-checked="${v === atual}" href="${ir2(v)}"><span>${esc(rot(v))}</span><span class="n">${cont.get(v)}</span></a>`).join('')}</div></details>`;
+  };
+  const algumFiltro = FS.some(([k]) => q[k]) || !!q.q;
+  const fbar = `<div class="fbar"><form class="fbusca" data-busca="compras" role="search"><input type="hidden" name="aba" value="${aba}">${foco ? `<input type="hidden" name="foco" value="${foco}">` : ''}
+      ${FS.filter(([k]) => q[k]).map(([k]) => `<input type="hidden" name="${k}" value="${esc(q[k])}">`).join('')}
+      <input type="search" name="q" value="${esc(q.q || '')}" placeholder="Buscar item, pessoa, RC ou pedido" aria-label="Buscar"></form>
+    ${FS.map(chip).join('')}${algumFiltro ? `<a class="flimpar" href="${link('/compras', { aba, foco })}">Limpar filtros</a>` : ''}</div>`;
   const c = cad();
   const ms = Dados.montagens();
-  const centrosUsados = [...new Set(Dados.todas().filter(R.aberta).map((s) => s.centro))].sort();
 
   let corpo = '';
   if (aba === 'montar') {
@@ -705,15 +742,14 @@ PAGINAS.compras = (_, q) => {
         <span class="muted small">${plural(ss.length, 'linha', 'linhas')} de ${plural(np, 'pessoa', 'pessoas')} · por ${esc(nomeDe(m.por))}</span><span class="go">Abrir e criar a RC →</span></a>`;
     }).join('')}</div>` : '';
     if (sg.length) {
-      corpo += `<section class="card sugs"><header><span class="kicker">Sugestões de RC</span><span class="tiny muted">Linhas soltas do mesmo destino e categoria. A mais urgente primeiro.</span></header>
-        <ul>${sg.slice(0, 4).map((x, i) => sugLi(x, i === 0)).join('')}</ul>
-        ${sg.length > 4 ? `<details><summary>Mais ${sg.length - 4} sugestões</summary><ul>${sg.slice(4).map((x) => sugLi(x, false)).join('')}</ul></details>` : ''}</section>`;
+      corpo += `<details class="sugs-mini"><summary>Sugestões de RC <span class="c">${sg.length}</span> <span class="tiny muted">linhas soltas do mesmo destino e categoria</span></summary>
+        <section class="card sugs"><ul>${sg.map((x) => sugLi(x, false)).join('')}</ul></section></details>`;
     }
+    corpo += `<div class="sect" style="margin-top:28px"><div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap">
+        <h2>Todas as linhas sem RC <span class="muted" style="font-weight:500">· ${lista.length}</span></h2>
+        <span class="tiny muted">Mais urgente primeiro: atrasadas, depois as com menos folga para o prazo típico de compra.</span></div>${fbar}</div>`;
     if (lista.length) {
-      corpo += `<form data-acao="juntar" id="lote" class="sect" style="margin-top:36px">
-        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-bottom:12px;flex-wrap:wrap">
-          <h2>Todas as linhas sem RC <span class="muted" style="font-weight:500">· ${lista.length}</span></h2>
-          <span class="tiny muted">Mais urgente primeiro: atrasadas, depois as com menos folga para o prazo típico de compra.</span></div>
+      corpo += `<form data-acao="juntar" id="lote">
         <div class="card scroll"><table class="lote total"><thead><tr><th class="ck"><input type="checkbox" data-todos="all" aria-label="Selecionar todas"></th><th>Urgência</th><th>Item</th><th>Quem pediu</th><th>Destino</th><th class="n">Precisa até</th></tr></thead><tbody>
         ${lista.map((s) => { const u = R.urgencia(s, pz); const d = R.dias(s.criado, R.hoje()); return `<tr data-g="all" data-destino="${esc(s.centro)}" data-sap="${esc(sapLinha(s))}">
           <td class="ck"><input type="checkbox" name="itens" value="${s.id}" aria-label="Selecionar ${esc(s.titulo)}"></td>
@@ -737,10 +773,11 @@ PAGINAS.compras = (_, q) => {
             ${ms.length ? `<select name="montagem" aria-label="Juntar a qual RC em montagem" class="sel"><option value="">Nova RC em montagem</option>${ms.map((m) => `<option value="${m.id}">Juntar à de ${esc(m.centro || 'vários')} (${m.itens.length})</option>`).join('')}</select>` : ''}
             <button class="btn" data-acao="juntar">Juntar</button></div></details>
           <button type="button" class="btn pri" data-open="dlg-rc">Criar RC</button></span></div></form>`;
-    } else corpo += `<div class="card empty sect"><h2>Nenhuma linha sem RC</h2><p>${Object.values(filtros).some(Boolean) || foco ? 'Nada com esse filtro.' : 'Tudo já está em alguma RC.'}</p></div>`;
+    } else corpo += `<div class="card empty"><h2>Nenhuma linha sem RC</h2><p>${Object.values(filtros).some(Boolean) || foco ? 'Nada com esse filtro.' : 'Tudo já está em alguma RC.'}</p></div>`;
   } else if (aba === 'devolvidas') {
+    corpo = fbar;
     const ls = L.devolvidas.sort((a, b) => (a.pend_em || a.criado).localeCompare(b.pend_em || b.criado));
-    corpo = ls.length ? `<div class="card"><ul class="plist">${ls.map((s) => { const u = R.urgencia(s, pz); return `<li><div><a class="nm" href="#/s/${s.id}">${esc(s.titulo)}</a>
+    corpo += ls.length ? `<div class="card"><ul class="plist">${ls.map((s) => { const u = R.urgencia(s, pz); return `<li><div><a class="nm" href="#/s/${s.id}">${esc(s.titulo)}</a>
       <div class="tiny muted"><b>${esc(nomeDe(s.por))}</b> · ${esc(s.centro)} · devolvida em ${dataCurta(s.pend_em)}${s.rc ? ` · RC ${esc(s.rc)} item ${s.item_rc}` : ''}</div><div class="q">${esc(s.pend)}</div></div>
       <div class="quando">${chipUrg(u)}<div class="tiny">${u.texto}</div></div></li>`; }).join('')}</ul></div>`
       : '<div class="card empty"><h2>Nada devolvido</h2><p>Nenhuma solicitação esperando ajuste do solicitante.</p></div>';
@@ -750,9 +787,10 @@ PAGINAS.compras = (_, q) => {
     const g = new Map();
     for (const s of ls) g.set(s[chave], [...(g.get(s[chave]) || []), s]);
     const grupos = [...g.entries()].map(([k, linhas]) => ({ k, linhas: linhas.sort(ord) })).sort((a, b) => ord(a.linhas[0], b.linhas[0]));
-    if (!grupos.length) corpo = `<div class="card empty"><h2>Nada aqui</h2><p>Nenhuma linha nesta etapa${Object.values(filtros).some(Boolean) || foco ? ' com esse filtro' : ''}.</p></div>`;
+    corpo = fbar;
+    if (!grupos.length) corpo += `<div class="card empty"><h2>Nada aqui</h2><p>Nenhuma linha nesta etapa${Object.values(filtros).some(Boolean) || foco ? ' com esse filtro' : ''}.</p></div>`;
     else {
-      corpo = `<form id="lote" data-acao="${aba === 'suprimentos' ? 'oc' : 'previsao'}"><div class="col">${grupos.map((gr, gi) => {
+      corpo += `<form id="lote" data-acao="${aba === 'suprimentos' ? 'oc' : 'previsao'}"><div class="col">${grupos.map((gr, gi) => {
         const l0 = gr.linhas[0];
         const sub = aba === 'suprimentos' ? [l0.data_rc && `criada em ${dataCurta(l0.data_rc)}`, [...new Set(gr.linhas.map((s) => s.centro))].join(', ')].filter(Boolean).join(' · ') : (l0.forn || '');
         return `<section class="card grp"><header><label class="check"><input type="checkbox" data-todos="g${gi}" aria-label="Selecionar todas">
@@ -778,11 +816,7 @@ PAGINAS.compras = (_, q) => {
   const noHist = q.q ? filtrar(Dados.todas().filter((s) => !R.aberta(s)), { q: q.q }).length : 0;
   if (noHist) corpo += `<p class="muted small" style="margin-top:20px">Também há <a href="${link('/historico', { q: q.q })}">${plural(noHist, 'solicitação concluída', 'solicitações concluídas')} com “${esc(q.q)}”</a> no histórico.</p>`;
   return `<div class="head"><div><h1>Compras</h1><p class="muted">${ABAS[aba][1]}</p>
-    <label class="btn sm imp-sap" title="Relatório de pedidos do SAP (ME2N) em .xlsx: lança o pedido e o valor comprado em cada solicitação">Importar pedidos do SAP<input type="file" accept=".xlsx,.csv,.txt" data-relatorio-sap hidden></label></div>
-    <form class="filters" data-busca="compras" role="search"><input type="hidden" name="aba" value="${aba}">${foco ? `<input type="hidden" name="foco" value="${foco}">` : ''}
-      <input type="search" name="q" value="${esc(q.q || '')}" placeholder="Buscar item, pessoa, RC ou pedido" aria-label="Buscar">
-      <select name="centro" aria-label="Destino" data-auto><option value="">Todos os destinos</option>${opcoes(centrosUsados, q.centro)}</select>
-      <select name="dep" aria-label="Departamento" data-auto><option value="">Todos os departamentos</option>${opcoes(c.departamentos.map((d) => d.nome), q.dep)}</select></form></div>
+    <label class="btn sm imp-sap" title="Relatório de pedidos do SAP (ME2N) em .xlsx: lança o pedido e o valor comprado em cada solicitação">Importar pedidos do SAP<input type="file" accept=".xlsx,.csv,.txt" data-relatorio-sap hidden></label></div></div>
   <nav class="steps" aria-label="Etapas">${Object.entries(ABAS).map(([k, [n]]) => `<a href="${link('/compras', { aba: k, foco, ...filtros })}" class="${aba === k ? 'on' : ''} ${k === 'devolvidas' ? 'side' : ''}"><b>${L[k].length}</b><span>${n}</span></a>`).join('')}</nav>
   ${alertas.some(([, , n]) => n) || foco ? `<div class="alerts" aria-label="Precisa de atenção"><span class="tiny muted">Atenção:</span>${alertas.filter(([k, , n]) => n || foco === k).map(([k, n, qt]) =>
     `<a href="${link('/compras', { aba, foco: foco === k ? '' : k, ...filtros })}" class="${foco === k ? 'on' : ''} hot"><b>${qt}</b>${n}${foco === k ? ' ✕' : ''}</a>`).join('')}</div>` : ''}
@@ -1570,6 +1604,7 @@ document.addEventListener('click', (e) => {
   if (fechar) fechar.closest('dialog')?.close();
   const linha = e.target.closest('tr[data-href]');
   if (linha && !e.target.closest('a,button,input,select,form')) location.hash = linha.dataset.href;
+  document.querySelectorAll('details.fchip[open]').forEach((d) => { if (!d.contains(e.target)) d.open = false; });
   const menu = document.querySelector('.me details[open]');
   if (menu && !menu.contains(e.target)) menu.open = false;
 });
