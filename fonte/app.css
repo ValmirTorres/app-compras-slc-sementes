@@ -37,30 +37,30 @@ p{margin:0}
 .tiny{font-size:13px}
 .wrap{max-width:1200px;margin:0 auto;padding:0 max(16px,3vw)}
 /* app: menu lateral + barra da página (padrão PDCA) */
-.app{display:grid;grid-template-columns:248px minmax(0,1fr);min-height:100vh}
-.lateral{position:sticky;top:0;height:100vh;display:flex;flex-direction:column;gap:22px;padding:22px 14px 18px;background:var(--side);color:#fff;border-right:1px solid var(--sideline);overflow-y:auto;z-index:30}
-.lat-brand{display:flex;align-items:center;gap:12px;padding:4px 8px 2px;color:#fff;text-decoration:none}
-.bt{display:flex;flex-direction:column;font:700 17px/1.1 var(--font)}
+.app{display:grid;grid-template-columns:212px minmax(0,1fr);min-height:100vh;transition:grid-template-columns .18s ease}
+.lateral{position:sticky;top:0;height:100vh;display:flex;flex-direction:column;gap:16px;padding:16px 10px 14px;background:var(--side);color:#fff;border-right:1px solid var(--sideline);overflow-y:auto;z-index:30}
+.lat-brand{display:flex;align-items:center;gap:10px;padding:2px 6px;color:#fff;text-decoration:none}
+.bt{display:flex;flex-direction:column;font:700 16px/1.1 var(--font)}
 .lat-brand small,.login .logo small{font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:#A9BBB2}
-.lat-nova{width:100%}
-.lat-lbl{font-size:10.5px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:#A9BBB2;padding:0 12px;margin:6px 0 2px}
-.lateral nav{display:flex;flex-direction:column;gap:4px}
-.lateral nav a{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:10px;font-weight:600;font-size:14px;color:#C9D6CF;text-decoration:none}
-.lateral nav a svg{width:19px;height:19px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.lat-nova{width:100%;min-height:38px;font-size:14px;padding:0 10px}
+.lat-lbl{font-size:10px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:#A9BBB2;padding:0 10px;margin:8px 0 2px}
+.lateral nav{display:flex;flex-direction:column;gap:2px}
+.lateral nav a{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;font-weight:600;font-size:13.5px;white-space:nowrap;color:#C9D6CF;text-decoration:none}
+.lateral nav a svg{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .lateral nav a:hover{background:rgb(255 255 255 / .06);color:#fff}
 .lateral nav a.on{background:var(--bright);color:var(--onBright)}
 .lateral nav .ts{display:none}
 .lat-pe{margin-top:auto;display:flex;flex-direction:column;gap:10px}
-.lat-box{border:1px solid var(--sideline);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px;font-size:12.5px;color:#A9BBB2}
+.lat-box{border:1px solid var(--sideline);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:8px;font-size:12.5px;color:#A9BBB2}
 .lat-box b{color:#fff}
 .lateral .segm{background:rgb(255 255 255 / .04);border-color:var(--sideline)}
 .lateral .segm{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
-.lateral .segm button{color:#C9D6CF;font-size:11.5px;padding:5px 2px}
+.lateral .segm button{color:#C9D6CF;font-size:11px;padding:5px 1px}
 .lateral .segm button[aria-pressed=true]{background:#fff;color:#0A0B0A}
 .lat-user{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 4px}
 .lat-user .who{display:flex;align-items:center;gap:10px;min-width:0;font-size:12.5px;color:#A9BBB2}
 .lat-user .who span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.lat-user .btn.sm{min-height:30px;padding:0 10px;font-size:12.5px}
+.lat-user .btn.sm{min-height:28px;padding:0 8px;font-size:12px}
 .lat-user .who b{display:block;color:#fff;font-size:13px;overflow:hidden;text-overflow:ellipsis}
 .lateral .btn{border-color:var(--sideline);background:transparent;color:#fff}
 .lateral .btn:hover{border-color:rgb(0 198 94 / .55)}
@@ -79,6 +79,23 @@ p{margin:0}
 .gbar{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 94%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--line);padding:10px 0}
 .gbar .wrap{display:flex;justify-content:space-between;align-items:center;gap:10px 18px;flex-wrap:wrap}
 .crumb{display:flex;flex-direction:column;line-height:1.25;min-width:0}
+.gesq{display:flex;align-items:center;gap:12px;min-width:0}
+.recolher{display:inline-grid;place-items:center;width:34px;height:34px;flex:none;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+.recolher:hover{border-color:color-mix(in srgb,var(--green2) 55%,transparent)}
+.recolher svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+@media(min-width:901px){
+  :root[data-menu=fechado] .app{grid-template-columns:60px minmax(0,1fr)}
+  :root[data-menu=fechado] .lateral{padding:16px 8px 14px;align-items:center}
+  :root[data-menu=fechado] .lat-brand{padding:2px 0}
+  :root[data-menu=fechado] .lateral .bt,:root[data-menu=fechado] .lateral .tl,:root[data-menu=fechado] .lat-lbl,
+  :root[data-menu=fechado] .lat-box,:root[data-menu=fechado] .lat-user{display:none}
+  :root[data-menu=fechado] .lateral nav a{justify-content:center;padding:10px}
+  :root[data-menu=fechado] .lateral nav{align-items:stretch;width:100%}
+  :root[data-menu=fechado] .lat-nova{width:40px;min-height:40px;padding:0;font-size:20px}
+  :root[data-menu=fechado] .lateral .conta{display:block}
+  :root[data-menu=fechado] .lateral .conta .menu{left:0;right:auto;top:auto;bottom:calc(100% + 8px)}
+  :root[data-menu=fechado] .lateral{overflow:visible}
+}
 .crumb b{font-size:16px;font-weight:700}
 .crumb span{font-size:12px;color:var(--ink2)}
 .gf{display:flex;gap:10px 16px;align-items:center;flex-wrap:wrap}
@@ -89,6 +106,7 @@ p{margin:0}
   .app{display:block}
   .lateral{position:sticky;top:0;height:auto;flex-direction:row;align-items:center;justify-content:space-between;gap:10px;padding:10px max(16px,env(safe-area-inset-left,0px));overflow:visible;border-right:0}
   .lat-brand{padding:0}
+  .recolher{display:none}
   .lat-lbl,.lat-box,.lat-user,.lateral nav .adm,.lat-brand small{display:none}
   .lateral .lat-nova{width:auto;min-height:34px;padding:0 12px;font-size:13px;margin-left:auto}
   .lat-pe{margin:0;flex-direction:row;align-items:center}

@@ -145,7 +145,7 @@ function layout(corpo) {
   const prin = comprador()
     ? [['compras', 'Compras', 'Compras'], ['painel', 'Painel', 'Painel'], ['historico', 'Histórico', 'Histórico'], ['minhas', 'Minhas solicitações', 'Minhas']]
     : [['minhas', 'Minhas solicitações', 'Minhas']];
-  const item = ([k, n, curto], cls = '', ic = k, ativo = p === k) => `<a href="#/${k}" class="${[ativo ? 'on' : '', cls].join(' ').trim()}" ${ativo ? 'aria-current="page"' : ''}>${icone(ic)}<span class="tl">${n}</span><span class="ts">${curto}</span></a>`;
+  const item = ([k, n, curto], cls = '', ic = k, ativo = p === k) => `<a href="#/${k}" class="${[ativo ? 'on' : '', cls].join(' ').trim()}" ${ativo ? 'aria-current="page"' : ''} title="${n}">${icone(ic)}<span class="tl">${n}</span><span class="ts">${curto}</span></a>`;
   const adm = u.papel === 'admin'
     ? `<div class="lat-lbl adm">Administração</div><nav class="adm" aria-label="Administração">
       ${item(['admin/usuarios', 'Pessoas e acessos', 'Pessoas'], 'adm', 'pessoas', sub === 'usuarios')}
@@ -165,7 +165,7 @@ function layout(corpo) {
   App.flash = [];
   return `<div class="app"><aside class="lateral" aria-label="Menu principal">
     <a class="lat-brand" href="${comprador() ? '#/compras' : '#/minhas'}">${SIMBOLO(30)}<span class="bt"><small>SLC Sementes</small>Compras</span></a>
-    <a class="btn pri lat-nova" href="#/nova">+ Nova solicitação</a>
+    <a class="btn pri lat-nova" href="#/nova" title="Nova solicitação" aria-label="Nova solicitação">+<span class="tl">&nbsp;Nova solicitação</span></a>
     <div><nav class="prin" aria-label="Principal">${prin.map((x) => item(x)).join('')}</nav>${adm}</div>
     <div class="lat-pe">${verComo}
       <div class="lat-user"><span class="who"><span class="av sm">${esc(iniciais(u.nome))}</span><span><b>${esc(u.nome)}</b>${PAPEIS[App.real.papel]}</span></span>
@@ -175,7 +175,8 @@ function layout(corpo) {
   </aside>
   <div class="appmain">
     <div class="gbar"><div class="wrap">
-      <div class="crumb"><b>${esc(TITULO_PAG[p] || 'Compras')}</b><span>SLC Sementes · ${esc(u.nome)} · ${PAPEIS[u.papel]}</span></div>
+      <div class="gesq"><button type="button" class="recolher" data-click="menu" aria-label="Ocultar ou mostrar o menu" title="Ocultar ou mostrar o menu"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></button>
+      <div class="crumb"><b>${esc(TITULO_PAG[p] || 'Compras')}</b><span>SLC Sementes · ${esc(u.nome)} · ${PAPEIS[u.papel]}</span></div></div>
       <div class="gf"><span class="sync" id="sync" aria-live="polite"></span>${TEMA}</div>
     </div></div>
     ${u.papel !== App.real.papel ? `<div class="faixa-vercomo"><div class="wrap"><span>Você está vendo o app como <b>${PAPEIS[u.papel]}</b>. Suas ações continuam sendo registradas no seu nome.</span>
@@ -1361,6 +1362,11 @@ A['cad-salvar'] = async (fd, form) => {
 
 // cliques
 const C = {};
+C.menu = () => {
+  const r = document.documentElement;
+  if (r.dataset.menu === 'fechado') delete r.dataset.menu; else r.dataset.menu = 'fechado';
+  try { localStorage.setItem('menu', r.dataset.menu || 'aberto'); } catch { /* ok */ }
+};
 C.tema = () => {
   const r = document.documentElement;
   const atual = r.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
