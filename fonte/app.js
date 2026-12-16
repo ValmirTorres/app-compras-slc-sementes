@@ -29,6 +29,8 @@ function lerNum(txt) {
 }
 const digitos = (t) => String(t || '').replace(/\D/g, '');
 const numSap = (t) => { const d = digitos(t); return d.length >= 6 && d.length <= 12 ? d : null; };
+/** Título da caixinha de conteúdo da embalagem: "Cada saco tem". */
+const rotuloEmb = (u) => `Cada ${u?.nome ? String(u.nome).toLowerCase() : 'embalagem'} tem`;
 const qtdTexto = (s) => `${numero(s.qtd)} ${s.un}${s.emb ? ` de ${s.emb}` : ''}`;
 const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
 
@@ -266,7 +268,8 @@ function itemForm(n, s = {}, travado = false) {
   const p = `i${n}-`;
   const un = cad().unidades.filter((u) => u.ativo !== false || u.sigla === s.un);
   const grupos = [...new Set(un.map((u) => u.grupo))];
-  const emb = un.find((u) => u.sigla === s.un)?.grupo === 'Embalagem';
+  const unSel = un.find((u) => u.sigla === s.un);
+  const emb = unSel?.grupo === 'Embalagem';
   const ro = travado ? 'readonly' : '';
   const det = s.desc || s.marca || s.sap || s.link;
   return `<div class="it" data-item>
@@ -279,9 +282,11 @@ function itemForm(n, s = {}, travado = false) {
         <input type="text" inputmode="decimal" id="${p}qtd" name="${p}qtd" value="${esc(numero(s.qtd))}" data-qtd autocomplete="off" ${ro}></div>
       <div><label class="f" for="${p}un">Unidade <span class="req">*</span></label>
         <div class="unrow"><select id="${p}un" name="${p}un" data-un ${travado ? 'disabled' : ''}><option value="">Escolha</option>
-          ${grupos.map((g) => `<optgroup label="${esc(g)}">${un.filter((u) => u.grupo === g).map((u) => `<option value="${esc(u.sigla)}" data-emb="${u.grupo === 'Embalagem' ? 1 : 0}" ${u.sigla === s.un ? 'selected' : ''}>${esc(u.nome)} (${esc(u.sigla)})</option>`).join('')}</optgroup>`).join('')}
-        </select>${travado ? `<input type="hidden" name="${p}un" value="${esc(s.un)}">` : ''}
-        <input type="text" name="${p}emb" value="${esc(s.emb)}" maxlength="40" placeholder="com quanto?" aria-label="Conteúdo de cada embalagem, ex.: 100 un" data-emb-campo ${emb ? '' : 'hidden'} ${ro}></div></div>
+          ${grupos.map((g) => `<optgroup label="${esc(g)}">${un.filter((u) => u.grupo === g).map((u) => `<option value="${esc(u.sigla)}" data-emb="${u.grupo === 'Embalagem' ? 1 : 0}" data-nome="${esc(u.nome)}" ${u.sigla === s.un ? 'selected' : ''}>${esc(u.nome)} (${esc(u.sigla)})</option>`).join('')}</optgroup>`).join('')}
+        </select>${travado ? `<input type="hidden" name="${p}un" value="${esc(s.un)}">` : ''}</div>
+        <div class="embrow" data-emb-campo ${emb ? '' : 'hidden'}><label class="f" for="${p}emb" data-emb-rot>${esc(rotuloEmb(unSel))}</label>
+          <input type="text" id="${p}emb" name="${p}emb" value="${esc(s.emb)}" maxlength="40" placeholder="ex.: 50 kg" aria-describedby="${p}emb-dica" ${ro}>
+          <span class="tiny muted" id="${p}emb-dica">Quanto vem em cada um. Opcional.</span></div></div>
       <div class="preco"><label class="f" for="${p}preco">Preço por unidade</label>
         <input type="text" inputmode="decimal" id="${p}preco" name="${p}preco" value="${s.preco != null ? esc(numero(s.preco)) : ''}" placeholder="R$ aproximado" data-preco autocomplete="off" ${s.id && s.preco == null ? 'disabled' : ''} ${ro}>
         <label class="check small" style="margin-top:4px"><input type="checkbox" name="${p}sem_preco" value="1" data-sem-preco ${s.id && s.preco == null ? 'checked' : ''} ${travado ? 'disabled' : ''}> Não sei</label></div>
@@ -360,7 +365,10 @@ PAGINAS.nova = (_, q) => {
 };
 PAGINAS.editar = ([sid]) => {
   const s = Dados.sol(sid);
-  if (!s || !R.podeEditar(App.usuario, s)) return '<div class="card empty"><h2>Não dá para editar esta solicitação</h2></div>';
+  if (!s || !R.podeEditar(App.usuario, s)) {
+    const motivo = s?.rc && R.aberta(s) ? '<p>Ela já tem RC no SAP. Para mudar algo, escreva na conversa da solicitação que o comprador ajusta.</p>' : '';
+    return `${s ? `<a class="back" href="#/s/${s.id}">← Voltar</a>` : ''}<div class="card empty"><h2>Não dá para editar esta solicitação</h2>${motivo}</div>`;
+  }
   aoRenderizar(prepararForm);
   return paginaForm(s);
 };
@@ -423,8 +431,10 @@ function prepararForm() {
     App.sujo = true;
     if (e.target.matches('[data-un]')) {
       const emb = e.target.selectedOptions[0]?.dataset.emb === '1';
-      const campo = e.target.closest('.unrow').querySelector('[data-emb-campo]');
+      const op = e.target.selectedOptions[0];
+      const campo = e.target.closest('[data-item]').querySelector('[data-emb-campo]');
       campo.hidden = !emb;
+      if (emb) campo.querySelector('[data-emb-rot]').textContent = rotuloEmb({ nome: op.dataset.nome });
     }
     if (e.target.matches('[data-sem-preco]')) totais();
     if (e.target.matches('[data-outro-cc]')) {
@@ -465,14 +475,13 @@ PAGINAS.s = ([sid]) => {
     else if (s.pend) nx = { k: 'aguardando', txt: 'Devolvida. Esperando o solicitante ajustar:' };
     else if (s.retornou_em) nx = { k: 'revisada', txt: `Voltou do ajuste. Confira as mudanças no histórico${e === 'rc' ? '; como já está na RC, corrija a linha no SAP.' : '.'}` };
     else if (R.problema(s)) nx = { k: 'previsao', txt: 'O solicitante relatou problema na entrega. Combine com Suprimentos e atualize a previsão.' };
-    else if (e === 'pendente') nx = { k: 'montar', txt: 'Junte esta linha a uma RC com outras do mesmo destino.' };
+    else if (e === 'pendente') nx = { k: 'montar', txt: mont ? 'Esta linha está numa RC em montagem.' : 'Crie a RC no SAP (ME51N) e informe o número aqui. Se quiser, junte antes com outras linhas do mesmo destino.' };
     else if (e === 'rc') nx = { k: 'oc', txt: 'RC com Suprimentos. Quando o pedido sair, lance o número aqui.' };
     else if (e === 'oc') nx = { k: 'previsao', txt: 'Pedido emitido. Mantenha a previsão de entrega em dia; o solicitante confirma quando chegar.' };
     if (aberta) {
-      if (!s.pend) outras.push(['devolver', 'Devolver para ajuste']);
       if (s.resp !== u.id) outras.push(['assumir', 'Assumir']);
       outras.push(['encaminhar', 'Encaminhar para outro comprador']);
-      if ((e === 'pendente' || e === 'rc') && !s.pend) outras.push(['rc', 'Lançar RC direto (só esta)']);
+      if (e === 'rc' && !s.pend) outras.push(['rc', 'Corrigir o número da RC']);
       if ((e === 'rc' || e === 'oc') && nx.k !== 'oc') outras.push(['oc', 'Lançar pedido do Suprimentos']);
       if (e === 'oc' && nx.k !== 'previsao') outras.push(['previsao', 'Atualizar previsão de entrega']);
     }
@@ -495,18 +504,22 @@ PAGINAS.s = ([sid]) => {
     switch (k) {
       case 'assumir': return `<form data-acao="assumir">${H()}<button class="btn ${pri}">Assumir esta solicitação</button></form>`;
       case 'encaminhar': return `<form data-acao="encaminhar" class="stack-sm">${H()}<select name="resp" aria-label="Comprador">${opcoes(compradores, s.resp, (x) => x.id, (x) => x.nome)}</select><button class="btn sm">Encaminhar</button></form>`;
-      case 'devolver': return `<form data-acao="devolver" class="stack-sm">${H()}<textarea name="texto" rows="3" placeholder="O que falta ou precisa mudar. Ex.: informe o tamanho, envie foto do modelo" aria-label="O que ajustar"></textarea>${e === 'rc' ? `<p class="hint">A linha já está na RC ${esc(s.rc)}. Depois do ajuste, corrija a linha no SAP.</p>` : ''}<button class="btn ${principal ? 'pri full' : 'warn'}">Devolver ao solicitante</button></form>`;
+      case 'devolver': return `<form data-acao="devolver" class="stack-sm">${H()}<textarea name="texto" rows="3" placeholder="O que falta ou precisa mudar. Ex.: informe o tamanho, envie foto do modelo" aria-label="O que ajustar"></textarea>${e !== 'pendente' ? `<p class="hint">A linha já está na RC ${esc(s.rc)}, então o solicitante não edita mais: ele só responde. Você ajusta a solicitação aqui e a linha no SAP.</p>` : '<p class="hint">A linha sai da fila (e da RC em montagem, se estiver numa) até o solicitante corrigir e reenviar.</p>'}<button class="btn ${principal ? 'pri full' : 'warn'}">Devolver ao solicitante</button></form>`;
       case 'aguardando': return `<div class="banner wait" style="padding:14px 16px;margin-bottom:14px"><div style="white-space:pre-wrap">${esc(s.pend)}</div><div class="tiny muted" style="margin-top:6px">Devolvida em ${dataHora(s.pend_em)}</div></div><form data-acao="encerrar-pend">${H()}<button class="btn sm">Resolvido por outro canal</button></form>`;
       case 'revisada': return `<form data-acao="revisada">${H()}<button class="btn pri full">Conferido</button></form>`;
       case 'montar': {
-        if (mont) return `<p>Já está na <a href="#/montagem/${mont.id}">RC em montagem #${esc(mont.id.slice(-4))}</a>.</p>`;
+        if (mont) return `<a class="btn pri full" href="#/montagem/${mont.id}">Abrir a RC em montagem e criar a RC</a><p class="hint">Lá você copia as linhas para o SAP e informa o número.</p>`;
         const ms = Dados.montagens();
         const igual = ms.find((m) => m.centro === s.centro && m.cat === s.cat);
-        return `<form data-acao="juntar" class="stack-sm"><input type="hidden" name="itens" value="${s.id}">
+        return `<form data-acao="rc-direto" class="stack-sm">${H()}<button type="button" class="btn full" data-click="copiar-de" data-alvo="#sap-uma">Copiar esta linha para o SAP</button>
+          <div id="sap-uma" hidden data-sap-cab="${esc(['Item RC', ...SAP_CAB].join('\t'))}"><table><tr data-sap="${esc(sapLinha(s, 10))}"></tr></table></div>
+          <div class="grid2"><div><label class="f" for="rc_num">Nº da RC</label><input type="text" inputmode="numeric" id="rc_num" name="numero" placeholder="10489446" autocomplete="off"></div><div><label class="f" for="rc_data">Criada em</label><input type="date" id="rc_data" name="data" value="${R.hoje()}" max="${R.hoje()}"></div></div>
+          <button class="btn pri full">Criar RC</button></form>
+        <form data-acao="juntar" class="stack-sm juntar-alt"><input type="hidden" name="itens" value="${s.id}"><span class="tiny muted">Ou junte com outras linhas antes de criar:</span>
           ${ms.length ? `<select name="montagem" aria-label="Qual RC em montagem">${ms.map((m) => `<option value="${m.id}" ${igual === m ? 'selected' : ''}>RC em montagem · ${esc(m.centro || 'vários')} (${m.itens.length} linhas)</option>`).join('')}<option value="" ${igual ? '' : 'selected'}>Nova RC em montagem</option></select>` : ''}
-          <button class="btn ${pri}">Juntar numa RC</button></form>`;
+          <button class="btn">Juntar com outras linhas</button></form>`;
       }
-      case 'rc': return `<form data-acao="rc-direto" class="stack-sm">${H()}<div class="grid2"><div><label class="f">Nº da RC</label><input type="text" inputmode="numeric" name="numero" value="${esc(s.rc)}" placeholder="10489446" autocomplete="off"></div><div><label class="f">Criada em</label><input type="date" name="data" value="${s.data_rc || R.hoje()}" max="${R.hoje()}"></div></div><button class="btn ${pri}">Salvar RC</button><p class="hint">Para juntar com pedidos de outras pessoas, use “Juntar numa RC”.</p></form>`;
+      case 'rc': return `<form data-acao="rc-direto" class="stack-sm">${H()}<div class="grid2"><div><label class="f">Nº da RC</label><input type="text" inputmode="numeric" name="numero" value="${esc(s.rc)}" placeholder="10489446" autocomplete="off"></div><div><label class="f">Criada em</label><input type="date" name="data" value="${s.data_rc || R.hoje()}" max="${R.hoje()}"></div></div><button class="btn ${pri}">Salvar RC</button></form>`;
       case 'oc': return `<form data-acao="oc" class="stack-sm">${H()}<div class="grid2"><div><label class="f">Nº do pedido (OC)</label><input type="text" inputmode="numeric" name="numero" value="${esc(s.oc)}" placeholder="4500850346" autocomplete="off"></div><div><label class="f">Emitido em</label><input type="date" name="data" value="${s.data_oc || R.hoje()}" max="${R.hoje()}"></div></div><div><label class="f">Fornecedor</label><input type="text" name="forn" value="${esc(s.forn)}"></div><div class="grid2"><div><label class="f">Previsão de entrega</label><input type="date" name="prev" value="${esc(s.prev)}"></div><div><label class="f">Valor total do pedido</label><input type="text" inputmode="decimal" name="valor_oc" value="${s.oc_valor != null && (s.oc_moeda || 'BRL') === 'BRL' ? esc(numero(s.oc_valor)) : ''}" placeholder="R$ (opcional)" autocomplete="off"></div></div><p class="hint" style="margin:0">O valor também pode vir do relatório de pedidos do SAP, em Compras.</p><button class="btn ${pri}">Salvar pedido</button></form>`;
       case 'previsao': return `<form data-acao="previsao" class="stack-sm">${H()}<div><label class="f">Nova previsão de entrega</label><input type="date" name="prev" value="${esc(s.prev)}"></div><button class="btn ${pri}">Salvar previsão</button></form>`;
       case 'atraso': return `<form data-acao="atraso" class="stack-sm">${H()}<select name="motivo" aria-label="Motivo do atraso"><option value="">Escolha o motivo</option>${opcoes(c.motivos.filter((m) => m.ativo !== false), s.atraso_motivo, (m) => m.nome, (m) => m.nome)}</select><textarea name="texto" rows="2" placeholder="Detalhes (opcional)" aria-label="Detalhes">${esc(s.atraso_txt)}</textarea><button class="btn ${pri}">Salvar justificativa</button></form>`;
@@ -528,14 +541,19 @@ PAGINAS.s = ([sid]) => {
 
   let lado;
   if (sup) {
+    const podeDevolver = aberta && !s.pend;
     lado = `<section class="card pad next"><h2>Próximo passo</h2><p>${esc(nx.txt || 'Nada pendente agora.')}</p>${nx.k ? acao(nx.k, true) : ''}
+      ${podeDevolver ? `<div class="devolve"><button type="button" class="btn full volta" data-open="dlg-devolver">↩ Devolver ao solicitante</button>
+        <span class="tiny muted">Informação errada ou faltando? Ele ${e === 'pendente' ? 'corrige' : 'responde'} e reenvia.</span></div>
+        <dialog id="dlg-devolver"><div class="stack-sm"><h2>Devolver ao solicitante</h2><p class="muted small">${esc(nomeDe(s.por))} recebe a solicitação de volta com a sua mensagem.</p>${acao('devolver', true)}<button type="button" class="btn" data-close>Voltar</button></div></dialog>` : ''}
       ${outras.length ? `<details class="more" style="margin-top:20px"><summary>Outras ações</summary>${outras.map(([k, n]) => `<details class="act"><summary>${n}</summary><div class="body">${acao(k)}</div></details>`).join('')}</details>` : ''}
       ${R.podeEditar(u, s) ? `<div style="margin-top:16px;padding-top:16px;border-top:1px solid var(--line)"><a class="link" href="#/editar/${s.id}">Editar solicitação</a></div>` : ''}</section>`;
   } else {
     let miolo;
     if (s.pend && aberta && R.podeResponder(u, s)) {
       miolo = `<h2>Devolvida para ajuste</h2><div class="banner wait" style="padding:14px 16px;margin:10px 0 16px;white-space:pre-wrap">${esc(s.pend)}</div>
-        <p class="small">1. <a href="#/editar/${s.id}"><b>Corrija a solicitação</b></a> (item, quantidade, descrição…).<br>2. Diga o que mudou e reenvie.</p>
+        ${R.podeEditar(u, s) ? `<p class="small">1. <a href="#/editar/${s.id}"><b>Corrija a solicitação</b></a> (item, quantidade, descrição…).<br>2. Diga o que mudou e reenvie.</p>`
+          : `<p class="small">Esta solicitação já tem a RC ${esc(s.rc)} no SAP, então não dá mais para editar. Responda abaixo o que precisa mudar e o comprador ajusta.</p>`}
         <form data-acao="reenviar" class="stack-sm">${H()}<textarea name="texto" rows="3" placeholder="O que você ajustou" aria-label="O que você ajustou"></textarea><input type="file" name="arquivos" multiple aria-label="Anexar arquivos"><button class="btn pri full">Reenviar ao comprador</button></form>`;
     } else if (R.podeReceber(u, s)) {
       miolo = `<h2>Chegou?</h2><p>Confirme quando o material estiver com você.</p>${formReceber()}`;
@@ -548,6 +566,7 @@ PAGINAS.s = ([sid]) => {
     }
     lado = `<section class="card pad next">${miolo}<div style="display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:20px;padding-top:16px;border-top:1px solid var(--line)">
       ${R.podeEditar(u, s) ? `<a class="link" href="#/editar/${s.id}">Editar</a>` : ''}<a class="link" href="${link('/nova', { de: s.id })}">Repetir compra</a>
+      ${dono && aberta && !R.podeEditar(u, s) && !s.pend ? `<span class="tiny muted" style="flex-basis:100%">Já tem RC, então não dá mais para editar. Precisa mudar algo? Escreva em “Conversa e histórico”, aqui embaixo, que o comprador ajusta.</span>` : ''}
       ${R.podeCancelar(u, s) ? '<button type="button" class="link warn" data-open="dlg-cancelar">Cancelar</button>' : ''}</div></section>
       <dialog id="dlg-cancelar"><form data-acao="cancelar" class="stack-sm">${H()}<h2>Cancelar solicitação</h2><textarea name="motivo" rows="3" placeholder="Por que não precisa mais?" aria-label="Motivo"></textarea>
         <div class="acts"><button type="button" class="btn" data-close>Voltar</button><button class="btn warn">Cancelar solicitação</button></div></form></dialog>`;
@@ -678,7 +697,7 @@ PAGINAS.compras = (_, q) => {
       <div class="sg-d"><b>${esc(x.centro)}</b>${centroDe(x.centro)?.descricao ? ` <span class="muted small">${esc(centroDe(x.centro).descricao)}</span>` : ''} <span class="cat">${esc(x.cat)}</span></div>
       <div class="sg-n"><b>${x.linhas.length}</b> ${x.linhas.length === 1 ? 'linha' : 'linhas'} · ${plural(x.pessoas, 'pessoa', 'pessoas')}</div>
       <div class="sg-u"><span class="urg u-${x.urg.nivel}">${x.urg.texto}</span></div>
-      <button class="btn sm ${destaque ? 'pri' : ''}">${x.montagem ? 'Juntar à em montagem' : 'Juntar numa RC'}</button></form></li>`;
+      <button class="btn sm ${destaque ? 'pri' : ''}">${x.montagem ? 'Juntar à em montagem' : 'Montar esta RC'}</button></form></li>`;
     corpo += ms.length ? `<div class="bundles" style="margin-bottom:20px">${ms.map((m) => {
       const ss = m.itens.map(Dados.sol).filter(Boolean);
       const np = new Set(ss.map((s) => s.por)).size;
@@ -704,10 +723,20 @@ PAGINAS.compras = (_, q) => {
           <td class="dest" title="${esc(rotuloCentro(s.centro))}"><b>${esc(s.centro)}</b><div class="tiny muted">${esc(s.cat)}</div></td>
           <td class="quando n"><b class="num">${dataCurta(s.precisa)}</b><div class="tiny">${u.texto}</div></td></tr>`; }).join('')}
         </tbody></table></div>
+        <dialog id="dlg-rc"><div class="stack-sm"><h2>Criar RC · <span data-n-curto>0</span> linhas</h2>
+          <p class="muted small">1. Copie as linhas e cole no SAP (ME51N).<br>2. Salve a RC no SAP.<br>3. Informe o número aqui. Cada pessoa vê a RC e o item dela no acompanhamento.</p>
+          <span class="aviso-rc" data-aviso hidden>Atenção: as linhas marcadas têm destinos diferentes. Confira se o SAP aceita.</span>
+          <button type="button" class="btn full" data-click="copiar-sap" data-com-item="1">Copiar as linhas para o SAP</button>
+          <div class="grid2"><div><label class="f" for="lote_rc">Nº da RC</label><input type="text" inputmode="numeric" id="lote_rc" name="numero" placeholder="10489446" autocomplete="off"></div>
+          <div><label class="f" for="lote_data">Criada em</label><input type="date" id="lote_data" name="data" value="${R.hoje()}" max="${R.hoje()}"></div></div>
+          <div class="acts"><button type="button" class="btn" data-close>Voltar</button><button class="btn pri" data-acao="rc-lote">Criar RC</button></div></div></dialog>
         <div class="lotebar" id="lotebar" hidden><span><b data-n>0 linhas</b> <span class="aviso" data-aviso hidden>· destinos diferentes</span></span>
           <span class="acts"><button type="button" class="btn" data-click="copiar-sap">Copiar para o SAP</button>
-          ${ms.length ? `<select name="montagem" aria-label="Juntar a qual RC em montagem" class="sel"><option value="">Nova RC em montagem</option>${ms.map((m) => `<option value="${m.id}">Juntar à de ${esc(m.centro || 'vários')} (${m.itens.length})</option>`).join('')}</select>` : ''}
-          <button class="btn pri">Juntar numa RC</button></span></div></form>`;
+          <details class="mais-rc"><summary class="btn">Juntar em montagem</summary><div class="pop">
+            <span class="tiny">Para criar a RC depois, somando outras linhas.</span>
+            ${ms.length ? `<select name="montagem" aria-label="Juntar a qual RC em montagem" class="sel"><option value="">Nova RC em montagem</option>${ms.map((m) => `<option value="${m.id}">Juntar à de ${esc(m.centro || 'vários')} (${m.itens.length})</option>`).join('')}</select>` : ''}
+            <button class="btn" data-acao="juntar">Juntar</button></div></details>
+          <button type="button" class="btn pri" data-open="dlg-rc">Criar RC</button></span></div></form>`;
     } else corpo += `<div class="card empty sect"><h2>Nenhuma linha sem RC</h2><p>${Object.values(filtros).some(Boolean) || foco ? 'Nada com esse filtro.' : 'Tudo já está em alguma RC.'}</p></div>`;
   } else if (aba === 'devolvidas') {
     const ls = L.devolvidas.sort((a, b) => (a.pend_em || a.criado).localeCompare(b.pend_em || b.criado));
@@ -771,7 +800,8 @@ function prepararLote() {
     if (bar) {
       bar.hidden = m.length === 0;
       bar.querySelector('[data-n]').textContent = m.length === 1 ? '1 linha selecionada' : `${m.length} linhas selecionadas`;
-      bar.querySelector('[data-aviso]').hidden = new Set(m.map((c) => c.closest('tr').dataset.destino)).size <= 1;
+      const um = new Set(m.map((c) => c.closest('tr').dataset.destino)).size <= 1;
+      lote.querySelectorAll('[data-aviso]').forEach((x) => { x.hidden = um; });
     }
     lote.querySelectorAll('[data-n-curto]').forEach((e) => { e.textContent = m.length; });
     lote.querySelectorAll('[data-todos]').forEach((t) => {
@@ -1003,7 +1033,7 @@ const daSol = (fd, regra) => { const s = Dados.sol(fd.get('sid')); return !!s &&
 const PODE = {
   'salvar-sol': (fd) => !fd.get('sid') || daSol(fd, R.podeEditar),
   assumir: comprador, encaminhar: comprador, devolver: comprador, 'encerrar-pend': comprador, revisada: comprador,
-  'rc-direto': comprador, oc: comprador, previsao: comprador, atraso: comprador, imob: comprador, juntar: comprador, 'criar-rc': comprador,
+  'rc-direto': comprador, oc: comprador, previsao: comprador, atraso: comprador, imob: comprador, juntar: comprador, 'criar-rc': comprador, 'rc-lote': comprador,
   reenviar: (fd) => daSol(fd, R.podeResponder),
   comentar: (fd) => daSol(fd, R.podeVer),
   receber: (fd) => daSol(fd, (u, s) => R.comprador(u) || s.por === u.id),
@@ -1113,6 +1143,7 @@ A['salvar-sol'] = async (fd, form) => {
       const mud = Object.keys(novo).filter((k) => String(s[k] ?? '') !== String(novo[k] ?? ''));
       Object.assign(s, novo);
       s.anexos = [...(s.anexos || []), ...anexos, ...fotos];
+      if (mud.length && !comprador() && s.resp && !s.pend) s.retornou_em = R.agora();
       if (mud.length || anexos.length || fotos.length) reg(s, `Solicitação editada${mud.length ? `: ${mud.map((k) => nomes[k]).join(', ')}` : ''}${anexos.length + fotos.length ? ` (+${anexos.length + fotos.length} anexo)` : ''}.`);
     }, 'Edita solicitação');
     voltar(s0, 'Alterações salvas.');
@@ -1277,6 +1308,15 @@ A.juntar = async (fd) => {
   App.sujo = false;
   ir(`#/montagem/${mid}`);
 };
+/** Cria a RC direto com as linhas marcadas na lista, sem passar por RC em montagem. */
+A['rc-lote'] = async (fd) => {
+  const ids = fd.getAll('itens').map(Dados.sol).filter((s) => s && R.livre(s)).sort(R.ordemUrgencia(prazosAtuais())).map((s) => s.id);
+  if (!ids.length) throw new Error('Marque pelo menos uma linha sem RC.');
+  const num = await aplicarRC(ids, fd.get('numero'), fd.get('data'));
+  App.sujo = false;
+  flash(`RC ${num} criada com ${plural(ids.length, 'linha', 'linhas')}. Agora ela está em “Com Suprimentos”.`);
+  ir(link('/compras', { aba: 'suprimentos' }));
+};
 A['criar-rc'] = async (fd) => {
   const m = Dados.montagens().find((x) => x.id === fd.get('mid'));
   if (!m) throw new Error('Esta RC em montagem não existe mais.');
@@ -1427,8 +1467,9 @@ async function copiar(botao, txt) {
   setTimeout(() => { botao.textContent = antes; }, 2500);
 }
 C['copiar-sap'] = (el) => {
-  const lote = document.getElementById('lote');
-  copiar(el, [SAP_CAB.join('\t'), ...lote._marcados().map((c) => c.closest('tr').dataset.sap)].join('\n'));
+  const linhas = document.getElementById('lote')._marcados().map((c) => c.closest('tr').dataset.sap);
+  if (el.dataset.comItem) copiar(el, [['Item RC', ...SAP_CAB].join('\t'), ...linhas.map((l, i) => `${(i + 1) * 10}\t${l}`)].join('\n'));
+  else copiar(el, [SAP_CAB.join('\t'), ...linhas].join('\n'));
 };
 C['copiar-de'] = (el) => {
   const alvo = document.querySelector(el.dataset.alvo);
@@ -1500,7 +1541,7 @@ document.addEventListener('submit', (e) => {
     ir(link(`/${pagina}`, Object.fromEntries(new FormData(form))));
     return;
   }
-  const acao = form.dataset.acao;
+  const acao = e.submitter?.dataset.acao || form.dataset.acao;
   if (!acao || !A[acao]) return;
   e.preventDefault();
   if (form.dataset.confirm && !confirm(form.dataset.confirm)) return;

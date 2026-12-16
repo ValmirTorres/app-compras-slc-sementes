@@ -142,6 +142,11 @@ main{padding:32px 0 80px}
 .btn.pri:hover{filter:brightness(1.08)}
 .btn.light{background:var(--bright);color:var(--onBright);border-color:var(--bright)}
 .btn.light:hover{filter:brightness(1.08)}
+.btn.volta{color:var(--orange);border-color:color-mix(in srgb,var(--orange) 55%,var(--line));background:var(--orangebg);font-weight:700}
+.btn.volta:hover{border-color:var(--orange)}
+.devolve{display:grid;gap:6px;margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}
+.juntar-alt{margin-top:16px;padding-top:14px;border-top:1px dashed var(--line)}
+dialog .stack-sm>form{padding:0}
 .btn.warn{color:var(--red);border-color:color-mix(in srgb,var(--red) 35%,var(--line))}
 .btn.sm{min-height:36px;padding:0 14px;font-size:14px}
 .btn.ghost{border-color:transparent;background:none}
@@ -250,6 +255,17 @@ table.lote tr:has(input:checked) td{background:var(--greenbg)}
 .lotebar .btn.pri{background:var(--bright);border-color:var(--bright);color:var(--onBright)}
 .lotebar .sel{width:auto;min-height:44px;background:#1d2723;color:#f0f0f0;border-color:rgb(240 240 240 / .3)}
 .lotebar .aviso{color:#f0c726;font-weight:600}
+.lotebar .acts{align-items:center}
+.mais-rc{position:relative}
+.mais-rc>summary{list-style:none;cursor:pointer}
+.mais-rc>summary::-webkit-details-marker{display:none}
+.mais-rc>summary::after{content:" ▾";font-size:11px}
+.mais-rc .pop{position:absolute;right:0;bottom:calc(100% + 10px);display:grid;gap:10px;width:280px;padding:14px;border-radius:12px;background:#1d2723;border:1px solid #3a4a43;box-shadow:0 10px 30px rgb(0 0 0 / .3)}
+.mais-rc .pop .tiny{color:#c9d1cb}
+.mais-rc .pop .sel{width:100%}
+.aviso-rc{color:var(--orange);font-weight:600;font-size:14px}
+.aviso-rc[hidden]{display:none}
+@media(max-width:900px){.lotebar{bottom:calc(76px + env(safe-area-inset-bottom))}.mais-rc .pop{left:0;right:auto;width:min(280px,calc(100vw - 64px))}}
 .plist{list-style:none;margin:0;padding:0}
 .plist li{display:flex;justify-content:space-between;gap:20px;padding:18px 22px;border-top:1px solid var(--line)}
 .plist li:first-child{border-top:0}
@@ -342,7 +358,10 @@ tbody tr.link-row:hover td{background:var(--soft)}
 @media(max-width:700px){.irow{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.irow .preco{grid-column:1/-1}}
 .unrow{display:flex;gap:8px}
 .unrow select{flex:1 1 auto}
-.unrow input{flex:0 1 120px}
+.embrow{display:grid;gap:4px;margin-top:10px;padding:10px 12px;border-radius:10px;background:var(--soft);border:1px solid var(--line)}
+.embrow[hidden]{display:none}
+.embrow .f{margin:0;font-size:13px}
+.embrow .tiny{line-height:1.35}
 .idet{margin-top:14px}
 .idet>summary{cursor:pointer;font-size:14px;font-weight:600;color:var(--green2);list-style:none}
 .idet>summary::-webkit-details-marker{display:none}

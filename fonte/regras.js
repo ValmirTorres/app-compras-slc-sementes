@@ -122,7 +122,7 @@ const R = (() => {
     return {
       nova: 'O comprador da área vai juntar seu pedido a uma RC no SAP.',
       em_analise: `${nomeResp || 'O comprador'} está montando a RC no SAP.`,
-      aguardando_info: 'O comprador devolveu para você ajustar. Corrija e reenvie.',
+      aguardando_info: s.rc ? 'O comprador pediu uma informação. Responda e reenvie.' : 'O comprador devolveu para você ajustar. Corrija e reenvie.',
       rc_criada: 'RC criada. Agora Suprimentos negocia e emite o pedido de compra.',
       oc_emitida: 'Pedido emitido pelo Suprimentos. Confirme aqui quando chegar.',
       entregue: 'Compra concluída.',
@@ -152,7 +152,8 @@ const R = (() => {
   function podeEditar(u, s) {
     const st = status(s);
     if (comprador(u)) return !['entregue', 'cancelada'].includes(st);
-    return s.por === u.id && ['nova', 'aguardando_info'].includes(st);
+    // Quem pediu só altera enquanto a linha não tem número de RC: depois disso, ela já está no SAP.
+    return s.por === u.id && etapaItem(s) === 'pendente';
   }
   function podeCancelar(u, s) {
     const st = status(s);
