@@ -864,16 +864,26 @@ PAGINAS.painel = (_, q) => {
   lista.forEach((s) => { if (s.atraso_motivo) mot[s.atraso_motivo] = (mot[s.atraso_motivo] || 0) + 1; });
   const motTop = Object.entries(mot).sort((a, b) => b[1] - a[1]).slice(0, 5);
   const [rc, oc, en] = [et.rc[0], et.oc[0], et.entrega[0]];
+  const T = totaisPainel(lista);
+  for (const s of lista) {
+    const d = deps[s.dep];
+    if (s.cancelada) continue;
+    d.est = (d.est || 0) + (R.valor(s) || 0);
+    d.ped = (d.ped || 0) + (pedidoBRL(s) || 0);
+  }
   return `<div class="head"><div><h1>${atrasadas.length ? `${plural(atrasadas.length, 'compra atrasada', 'compras atrasadas')} agora` : 'Nenhuma compra atrasada agora'}</h1>
-    <p class="muted">${lista.length} solicitações no período, ${abertas.length} ainda em andamento.</p></div>
+    <p class="muted">${lista.length} solicitações no período, ${abertas.length} ainda em andamento. ${T.ocs ? `${moeda(T.ped(T.comOc))} em pedidos.` : ''}</p></div>
     <form class="filters" data-busca="painel"><select name="periodo" aria-label="Período" data-auto>${opcoes([['90d', 'Últimos 90 dias'], ['12m', 'Últimos 12 meses'], ['ano', 'Este ano'], ['tudo', 'Todo o histórico']], periodo, (x) => x[0], (x) => x[1])}</select>
       <select name="dep" aria-label="Departamento" data-auto><option value="">Todos os departamentos</option>${opcoes(c.departamentos.map((d) => d.nome), q.dep)}</select></form></div>
+  ${secaoTotais(T)}
+  <h2 class="sect-t">Prazos e qualidade</h2>
   <div class="kpis">
     <a class="card kpi ${atrasadas.length ? 'alert' : ''}" href="${link('/compras', { foco: 'atrasadas' })}" style="text-decoration:none;color:inherit"><div class="l">Atrasadas agora</div><div class="v">${atrasadas.length}</div><div class="s">de ${abertas.length} em andamento</div></a>
     <div class="card kpi"><div class="l">RC criada no prazo</div><div class="v">${pct(sla.filter(Boolean).length, sla.length)}</div><div class="s">em até ${R.param(c, 'sla_rc_dias')} dias · ${sla.length} solicitações</div></div>
     <div class="card kpi"><div class="l">Entregue no prazo</div><div class="v">${pct(ent.filter((x) => x === 'entregue_no_prazo').length, ent.length)}</div><div class="s">na data pedida · ${ent.length} entregas com data</div></div>
     <div class="card kpi"><div class="l">Nota das compras</div><div class="v">${notas.length ? (notas.reduce((a, b) => a + b, 0) / notas.length).toFixed(1).replace('.', ',') : '—'}</div><div class="s">${notas.length} avaliações, de 1 a 5</div></div>
   </div>
+  ${secaoMovimentado(T)}
   ${secaoValores(lista)}
   <section class="card pad sect"><h2>Onde o tempo vai</h2><p class="muted small" style="margin-top:6px">Dias em cada trecho, mediana das solicitações do período.</p>
     ${rc != null || oc != null || en != null ? `<div class="flow" role="img" aria-label="Abertura até RC ${rc} dias, RC até pedido ${oc} dias, pedido até entrega ${en} dias">${[[rc, 'f1'], [oc, 'f2'], [en, 'f3']].filter(([v]) => v != null).map(([v, k]) => `<div class="${k}" style="flex:${Math.max(v, 1)}">${v} d</div>`).join('')}</div>
@@ -883,8 +893,8 @@ PAGINAS.painel = (_, q) => {
     <section class="card pad"><h2>Novas solicitações por mês</h2>${porMes.length ? `<div class="cols" role="img" aria-label="Solicitações por mês">${porMes.map(([m, n]) => `<div><b>${n}</b><i style="height:${((100 * n) / maxMes).toFixed(1)}%"></i><span>${m.slice(5)}/${m.slice(2, 4)}</span></div>`).join('')}</div>` : '<p class="muted" style="margin-top:16px">Sem dados no período.</p>'}</section>
     <section class="card pad"><h2 style="margin-bottom:20px">Principais motivos de atraso</h2>${motTop.length ? `<div class="bars">${motTop.map(([n, v]) => `<div class="bar"><span>${esc(n)}</span><span class="b"><i style="width:${((100 * v) / motTop[0][1]).toFixed(1)}%"></i></span><span class="v">${v}</span></div>`).join('')}</div>` : '<p class="muted">Nenhum atraso justificado no período.</p>'}</section>
   </div>
-  <section class="card sect"><div class="pad" style="padding-bottom:8px"><h2>Por departamento</h2></div><div class="scroll"><table class="stack"><thead><tr><th>Departamento</th><th class="n">Solicitações</th><th class="n">Atrasadas agora</th><th class="n">Entregue no prazo</th></tr></thead><tbody>
-    ${Object.entries(deps).sort((a, b) => b[1].qtd - a[1].qtd).map(([n, d]) => `<tr><td data-l="Departamento">${esc(n)}</td><td class="n" data-l="Solicitações">${d.qtd}</td><td class="n" data-l="Atrasadas" style="${d.atrasadas ? 'color:var(--red);font-weight:650' : ''}">${d.atrasadas}</td><td class="n" data-l="No prazo">${pct(d.ok, d.n)}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">Sem dados no período.</td></tr>'}
+  <section class="card sect"><div class="pad" style="padding-bottom:8px"><h2>Por departamento</h2></div><div class="scroll"><table class="stack"><thead><tr><th>Departamento</th><th class="n">Solicitações</th><th class="n">Atrasadas agora</th><th class="n">Entregue no prazo</th><th class="n">Solicitado</th><th class="n">Executado</th></tr></thead><tbody>
+    ${Object.entries(deps).sort((a, b) => b[1].qtd - a[1].qtd).map(([n, d]) => `<tr><td data-l="Departamento">${esc(n)}</td><td class="n" data-l="Solicitações">${d.qtd}</td><td class="n" data-l="Atrasadas" style="${d.atrasadas ? 'color:var(--red);font-weight:650' : ''}">${d.atrasadas}</td><td class="n" data-l="No prazo">${pct(d.ok, d.n)}</td><td class="n" data-l="Solicitado">${moeda(d.est || 0)}</td><td class="n" data-l="Executado">${d.ped ? moeda(d.ped) : '—'}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">Sem dados no período.</td></tr>'}
   </tbody></table></div></section>`;
 };
 

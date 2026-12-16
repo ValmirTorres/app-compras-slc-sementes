@@ -541,6 +541,44 @@ def acesso(a):
     print(senha)
 
 
+# ------------------------------------------------------------------ valores-demo (valor do pedido nas solicitações fictícias)
+def valores_demo(a):
+    """Lança um valor de pedido fictício nas solicitações da base de demonstração que já têm pedido e ainda não têm valor.
+    Só mexe nas solicitações criadas pelo 'demo' (id s_d...); as criadas por pessoas no app ficam como estão."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import demo as base_demo  # noqa: PLC0415
+    token = os.environ.get("COMPRAS_TOKEN", "").strip()
+    if not token:
+        sys.exit("Defina a variável de ambiente COMPRAS_TOKEN.")
+    k, _ = chave_mestra(Path(a.pasta).resolve())
+    base = f"{a.api}/repos/{a.repo}"
+    st, ref = _gh("GET", f"{base}/git/ref/heads/{a.ramo}", token)
+    if st != 200:
+        sys.exit(f"Não achei o ramo '{a.ramo}' em {a.repo}: {st} {ref}")
+    st, arv = _gh("GET", f"{base}/git/trees/{ref['object']['sha']}?recursive=1", token)
+    if st != 200:
+        sys.exit(f"Não consegui listar os arquivos: {st} {arv}")
+    meses = sorted(x["path"] for x in arv["tree"] if re.fullmatch(r"s/\d{4}-\d{2}\.json\.enc", x["path"]))
+    total = 0
+    for caminho in meses:
+        obj, sha = _ler_arquivo_gh(base, caminho, a.ramo, token)
+        lista = decifrar_json(k, obj, aad_arquivo(caminho))
+        mudou = 0
+        for s in lista:
+            if not str(s.get("id", "")).startswith("s_d") or not s.get("oc") or s.get("oc_valor") is not None:
+                continue
+            v = base_demo.valor_pedido(s)
+            if v:
+                s.update(v)
+                mudou += 1
+        if mudou:
+            _gravar_arquivo_gh(base, caminho, a.ramo, token, cifrar_json(k, lista, aad_arquivo(caminho)), sha,
+                               "Valores de pedido fictícios")
+            total += mudou
+        print(f"{caminho}: {mudou} atualizadas")
+    print(f"\nPronto: {total} solicitações fictícias ganharam valor de pedido.")
+
+
 # ------------------------------------------------------------------ servidor de teste (simula a API do GitHub)
 class GitFalso:
     """Um ramo só, com histórico de commits em memória e o estado atual gravado em disco."""
@@ -717,6 +755,12 @@ def main():
     ac.add_argument("--ramo", default="dados")
     ac.add_argument("--api", default=GITHUB_API)
     ac.set_defaults(f=acesso)
+
+    vd = sub.add_parser("valores-demo", help="dá valor de pedido às solicitações fictícias que já têm pedido")
+    vd.add_argument("--repo", required=True, help="dono/nome do repositório de DADOS")
+    vd.add_argument("--ramo", default="dados")
+    vd.add_argument("--api", default=GITHUB_API)
+    vd.set_defaults(f=valores_demo)
 
     v = sub.add_parser("conferir", help="confere que os dados e a página estão cifrados")
     v.add_argument("--pagina", default=str(RAIZ / "index.html"))

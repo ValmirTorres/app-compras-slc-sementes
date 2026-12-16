@@ -96,6 +96,12 @@ O valor do pedido aparece no detalhe da solicitação ao lado do valor estimado,
 
 O relatório é lido no navegador: ele não é enviado a lugar nenhum, só o resultado vai para os dados cifrados.
 
+## Painel
+
+No topo, os **números do período**: solicitações, RCs criadas, pedidos (OC) emitidos e entregas; e os valores **solicitado** (preço estimado por quem pediu), **executado** (valor dos pedidos), a diferença entre os dois (só nos itens que têm os dois valores) e o valor já entregue. Abaixo: as etapas do pedido à entrega com quantidade e valor, o valor executado por mês, os fornecedores com mais valor e os itens em que o pedido mais se afastou do estimado. O filtro de período e de departamento vale para tudo.
+
+Na base fictícia, os pedidos ganham um valor inventado perto do preço de catálogo. Numa base fictícia já publicada, rode uma vez `.\ferramentas\valores-demo.ps1 -RepoDados DONO/app-compras-dados` (só mexe nas solicitações criadas pela demonstração).
+
 ## Guarde a chave mestra
 
 `.local/chave-mestra.txt` é a chave que cifra tudo. Ela **não** vai para o GitHub (está no `.gitignore`).

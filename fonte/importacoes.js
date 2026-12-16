@@ -27,28 +27,113 @@ function valorPedidoHtml(s) {
   return `<span class="tiny vped">Pedido <b class="num">${valorMoeda(s.oc_valor, s.oc_moeda)}</b>${unit != null ? ` <span class="muted num">(${valorMoeda(unit, s.oc_moeda)} / ${esc(s.un)}${s.oc_qtd !== s.qtd ? ` · ${numero(s.oc_qtd)} ${esc(s.un)}` : ''})</span>` : ''} ${chipDif(d)}</span>`;
 }
 
-/** Bloco do Painel: quanto se estimou nas RCs e quanto se pagou nos pedidos. */
+/** Valor do pedido em reais (pedidos em outra moeda ficam de fora das somas). */
+const pedidoBRL = (s) => (s.oc_valor != null && !s.cancelada && (s.oc_moeda || 'BRL') === 'BRL' ? s.oc_valor : null);
+const numerosDe = (txt) => String(txt || '').split('/').map((x) => x.trim()).filter(Boolean);
+const somar = (xs) => r2(xs.reduce((a, b) => a + (b || 0), 0));
+const pctTxt = (a, b) => (b ? `${((100 * a) / b).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%` : '—');
+/** R$ 12,3 mil · R$ 1,2 mi: para rótulos de gráfico. */
+function moedaCurta(v) {
+  const a = Math.abs(v);
+  const f = (n, d) => n.toLocaleString('pt-BR', { maximumFractionDigits: d });
+  if (a >= 1e6) return `R$ ${f(v / 1e6, 1)} mi`;
+  if (a >= 1e4) return `R$ ${f(v / 1e3, 0)} mil`;
+  if (a >= 1e3) return `R$ ${f(v / 1e3, 1)} mil`;
+  return `R$ ${f(v, 0)}`;
+}
+
+/** Números do período: quantas solicitações, RCs e pedidos, e quanto dinheiro passou por cada etapa. */
+function totaisPainel(lista) {
+  const validas = lista.filter((s) => !s.cancelada);
+  const comRc = validas.filter((s) => s.rc);
+  const comOc = validas.filter((s) => s.oc);
+  const entregues = validas.filter((s) => R.status(s) === 'entregue');
+  const rcs = new Set(comRc.flatMap((s) => numerosDe(s.rc)));
+  const ocs = new Set(comOc.flatMap((s) => numerosDe(s.oc)));
+  const est = (xs) => somar(xs.map(R.valor));
+  const ped = (xs) => somar(xs.map(pedidoBRL));
+  const comp = validas.map((s) => difPedido(s)).filter(Boolean);
+  return {
+    total: lista.length, canceladas: lista.length - validas.length, andamento: lista.filter(R.aberta).length,
+    validas, comRc, comOc, entregues, rcs: rcs.size, ocs: ocs.size,
+    semPreco: validas.filter((s) => R.valor(s) == null).length,
+    outraMoeda: comOc.filter((s) => s.oc_valor != null && (s.oc_moeda || 'BRL') !== 'BRL').length,
+    semValorOc: comOc.filter((s) => s.oc_valor == null).length,
+    est, ped,
+    comp: { n: comp.length, est: somar(comp.map((d) => d.rc)), ped: somar(comp.map((d) => d.oc)) },
+  };
+}
+
+function secaoTotais(T) {
+  const dif = r2(T.comp.ped - T.comp.est);
+  const exec = T.ped(T.comOc);
+  const kpi = (l, v, s, cls = '') => `<div class="card kpi"><div class="l">${l}</div><div class="v ${cls}">${v}</div><div class="s">${s}</div></div>`;
+  const etapas = [
+    ['Solicitado', 'todas as solicitações não canceladas', T.validas, false],
+    ['Em RC', 'já incluídas numa requisição no SAP', T.comRc, false],
+    ['Com pedido (OC)', 'o comprador já emitiu o pedido', T.comOc, true],
+    ['Entregue', 'recebidas por quem pediu', T.entregues, true],
+  ].map(([n, d, xs, ex]) => ({ n, d, qtd: xs.length, est: T.est(xs), ped: ex ? T.ped(xs) : 0, ex,
+    semEst: ex ? T.ped(xs.filter((s) => R.valor(s) == null)) : 0 }));
+  const maxV = Math.max(1, ...etapas.map((e) => Math.max(e.est, e.ped)));
+  const barra = (v, cls) => `<span class="b ${cls}"><i style="width:${((100 * v) / maxV).toFixed(1)}%"></i></span>`;
+  return `<section class="sect"><h2 class="sr">Números do período</h2>
+  <div class="kpis">
+    ${kpi('Solicitações', T.total, `${T.andamento} em andamento · ${plural(T.canceladas, 'cancelada', 'canceladas')}`)}
+    ${kpi('RCs criadas', T.rcs, `${plural(T.comRc.length, 'item', 'itens')} em requisição`)}
+    ${kpi('Pedidos (OC) emitidos', T.ocs, `${plural(T.comOc.length, 'item', 'itens')} com pedido`)}
+    ${kpi('Entregues', T.entregues.length, `${pctTxt(T.entregues.length, T.validas.length)} das solicitações`)}
+  </div>
+  <div class="kpis" style="margin-top:20px">
+    ${kpi('Valor solicitado', moeda(T.est(T.validas)), `estimado por quem pediu${T.semPreco ? ` · ${plural(T.semPreco, 'item sem preço', 'itens sem preço')}` : ''}`, 'sm')}
+    ${kpi('Valor executado', moeda(exec), `soma dos pedidos emitidos${T.semValorOc ? ` · ${plural(T.semValorOc, 'pedido sem valor', 'pedidos sem valor')}` : ''}${T.outraMoeda ? ` · ${T.outraMoeda} em outra moeda` : ''}`, 'sm')}
+    ${kpi(dif > 0 ? 'Executado acima do solicitado' : dif < 0 ? 'Economia sobre o solicitado' : 'Solicitado x executado', T.comp.n ? `${dif > 0 ? '+' : dif < 0 ? '−' : ''}${moeda(Math.abs(dif))}` : '—',
+      T.comp.n ? `${pctTxt(Math.abs(dif), T.comp.est)} ${dif >= 0 ? 'acima' : 'abaixo'} · em ${plural(T.comp.n, 'item', 'itens')} com os dois valores` : 'nenhum item com estimado e pedido', `sm ${dif > 0 ? 'mais' : dif < 0 ? 'menos' : ''}`)}
+    ${kpi('Valor já entregue', moeda(T.ped(T.entregues)), 'valor dos pedidos já recebidos', 'sm')}
+  </div>
+  <section class="card pad" style="margin-top:20px"><h2>Do pedido à entrega</h2>
+    <p class="muted small" style="margin-top:6px">Quantos itens chegaram a cada etapa e quanto dinheiro eles representam. <b>Solicitado</b> é o preço estimado por quem pediu; <b>executado</b> é o valor do pedido (OC), lançado à mão ou pelo relatório do SAP. Itens sem preço estimado entram no executado, mas não no solicitado; por isso a diferença justa é a do quadro acima, que compara só itens com os dois valores.</p>
+    <div class="scroll"><table class="funil"><thead><tr><th>Etapa</th><th class="n">Itens</th><th class="n">Solicitado</th><th class="n">Executado</th><th class="vis" aria-hidden="true"></th></tr></thead><tbody>
+    ${etapas.map((e) => `<tr><td><b>${e.n}</b><div class="tiny muted">${e.d}</div></td><td class="n">${e.qtd}</td><td class="n">${moeda(e.est)}</td><td class="n">${e.ex ? moeda(e.ped) : '<span class="muted">ainda sem pedido</span>'}${e.semEst ? `<div class="tiny muted">${moeda(e.semEst)} de itens sem preço estimado</div>` : ''}</td>
+      <td class="vis" aria-hidden="true">${barra(e.est, 'est')}${e.ex ? barra(e.ped, 'ped') : ''}</td></tr>`).join('')}
+    </tbody></table></div>
+    <div class="flowleg"><div><i class="lg-est"></i><b>Solicitado</b></div><div><i class="lg-ped"></i><b>Executado</b></div></div>
+  </section></section>`;
+}
+
+/** Valor dos pedidos por mês de emissão e os fornecedores que mais receberam. */
+function secaoMovimentado(T) {
+  const meses = {};
+  const forn = {};
+  for (const s of T.comOc) {
+    const v = pedidoBRL(s);
+    if (v == null) continue;
+    if (s.data_oc) { const m = s.data_oc.slice(0, 7); meses[m] = (meses[m] || 0) + v; }
+    const f = (s.forn || 'Sem fornecedor').trim();
+    const x = (forn[f] ||= { v: 0, n: 0 });
+    x.v += v; x.n++;
+  }
+  const porMes = Object.entries(meses).sort().slice(-12);
+  const maxMes = Math.max(1, ...porMes.map(([, v]) => v));
+  const top = Object.entries(forn).sort((a, b) => b[1].v - a[1].v).slice(0, 6);
+  const vazio = '<p class="muted" style="margin-top:16px">Ainda não há pedidos com valor no período. Lance o valor no pedido ou use <b>Importar pedidos do SAP</b>, em <a href="#/compras">Compras</a>.</p>';
+  return `<div class="grid2 sect">
+    <section class="card pad"><h2>Valor executado por mês</h2><p class="muted small" style="margin-top:6px">Soma dos pedidos, em reais, pelo mês em que foram emitidos.</p>
+      ${porMes.length ? `<div class="cols val" role="img" aria-label="Valor dos pedidos por mês">${porMes.map(([m, v]) => `<div title="${moeda(v)}"><b>${moedaCurta(v).replace('R$ ', '')}</b><i style="height:${((100 * v) / maxMes).toFixed(1)}%"></i><span>${m.slice(5)}/${m.slice(2, 4)}</span></div>`).join('')}</div>` : vazio}</section>
+    <section class="card pad"><h2 style="margin-bottom:20px">Fornecedores com mais valor</h2>
+      ${top.length ? `<div class="bars">${top.map(([n, x]) => `<div class="bar"><span title="${esc(n)}">${esc(n)}<span class="tiny muted"> · ${plural(x.n, 'item', 'itens')}</span></span><span class="b"><i style="width:${((100 * x.v) / top[0][1].v).toFixed(1)}%"></i></span><span class="v">${moedaCurta(x.v)}</span></div>`).join('')}</div>` : vazio}</section>
+  </div>`;
+}
+
+/** Itens em que o pedido mais se afastou do estimado. */
 function secaoValores(lista) {
   const com = lista.map((s) => [s, difPedido(s)]).filter(([, d]) => d);
-  const semPreco = lista.filter((s) => s.oc_valor != null && !difPedido(s)).length;
-  if (!com.length) {
-    return `<section class="card pad sect"><h2>Estimado na RC x pedido</h2><p class="muted" style="margin-top:12px">Ainda não há pedidos com valor no período.
-      Em <a href="#/compras">Compras</a>, use <b>Importar pedidos do SAP</b> com o relatório de pedidos: o app lança o número do pedido e o valor pago em cada solicitação.</p></section>`;
-  }
-  const est = com.reduce((a, [, d]) => a + d.rc, 0);
-  const pago = com.reduce((a, [, d]) => a + d.oc, 0);
-  const dif = r2(pago - est);
+  if (!com.length) return '';
   const top = (sinal) => com.filter(([, d]) => Math.sign(d.dif) === sinal).sort((a, b) => sinal * (b[1].dif - a[1].dif)).slice(0, 5);
-  const lista5 = (itens) => (itens.length ? `<ul class="rank">${itens.map(([s, d]) => `<li><a href="#/s/${s.id}">${esc(s.titulo)}</a><span class="muted tiny">${esc(s.centro)} · ${dataCurta(s.criado)}</span>${chipDif(d)}</li>`).join('')}</ul>` : '<p class="muted small">Nenhum.</p>');
-  return `<section class="card pad sect"><h2>Estimado na RC x pedido</h2>
-    <p class="muted small" style="margin-top:6px">${plural(com.length, 'item com', 'itens com')} preço estimado e pedido lançado no período${semPreco ? ` · ${semPreco === 1 ? '1 item sem preço estimado ou em outra moeda fica' : `${semPreco} itens sem preço estimado ou em outra moeda ficam`} de fora` : ''}.</p>
-    <div class="kpis kpis3" style="margin-top:18px">
-      <div class="kpi flat"><div class="l">Estimado nas RCs</div><div class="v sm">${moeda(est)}</div></div>
-      <div class="kpi flat"><div class="l">Valor dos pedidos</div><div class="v sm">${moeda(pago)}</div></div>
-      <div class="kpi flat"><div class="l">${dif > 0 ? 'Pago acima do estimado' : dif < 0 ? 'Economia sobre o estimado' : 'Diferença'}</div><div class="v sm ${dif > 0 ? 'mais' : dif < 0 ? 'menos' : ''}">${moeda(Math.abs(dif))}</div>
-        <div class="s">${est ? `${((Math.abs(dif) / est) * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}% ${dif > 0 ? 'acima' : 'abaixo'}` : ''}</div></div>
-    </div>
-    <div class="grid2" style="margin-top:20px"><div><h3>Maiores aumentos</h3>${lista5(top(1))}</div><div><h3>Maiores economias</h3>${lista5(top(-1))}</div></div></section>`;
+  const lista5 = (itens) => (itens.length ? `<ul class="rank">${itens.map(([s, d]) => `<li><a href="#/s/${s.id}">${esc(s.titulo)}</a><span class="muted tiny">${esc(s.centro)} · pedido ${esc(s.oc)}</span>${chipDif(d)}</li>`).join('')}</ul>` : '<p class="muted small">Nenhum.</p>');
+  return `<section class="card pad sect"><h2>Solicitado x executado, item a item</h2>
+    <p class="muted small" style="margin-top:6px">Onde o valor do pedido mais se afastou do preço estimado na solicitação.</p>
+    <div class="grid2" style="margin-top:12px"><div><h3>Maiores aumentos</h3>${lista5(top(1))}</div><div><h3>Maiores economias</h3>${lista5(top(-1))}</div></div></section>`;
 }
 
 // ------------------------------------------------------------------ solicitante: itens por planilha

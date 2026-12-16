@@ -92,6 +92,21 @@ IMPACTOS = {
 }
 
 
+PRECO_CATALOGO = {t[0]: t[3] for itens in CATALOGO.values() for t in itens}
+
+
+def valor_pedido(s: dict) -> dict:
+    """Valor fictício do pedido (OC): o preço de catálogo com uma variação de negociação.
+    Sorteio próprio de cada solicitação, para dar sempre o mesmo resultado e não mexer no resto da base."""
+    preco = s.get("preco") or PRECO_CATALOGO.get(s.get("titulo"))
+    if not preco or not s.get("qtd"):
+        return {}
+    r = random.Random(f"oc:{s['id']}")
+    fator = 1.0 if r.random() < 0.3 else r.choice([r.uniform(0.82, 0.98), r.uniform(1.02, 1.28)])
+    unit = round(preco * fator, 2)
+    return {"oc_valor": round(unit * s["qtd"], 2), "oc_moeda": "BRL", "oc_qtd": s["qtd"]}
+
+
 def gerar(hoje: date | None = None, semente: int = 2026):
     """Devolve (cadastros, montagens, fatias por mês, pessoas que recebem acesso)."""
     rnd = random.Random(semente)
@@ -161,7 +176,7 @@ def gerar(hoje: date | None = None, semente: int = 2026):
         num = str(next(ocs))
         forn = lista[0]["_forn"]
         for s in lista:
-            s.update(oc=num, data_oc=d.isoformat(), forn=forn)
+            s.update(oc=num, data_oc=d.isoformat(), forn=forn, **valor_pedido(s))
             if prev:
                 s["prev"] = prev.isoformat()
             ev(s, d, comp["id"], f"Pedido (OC) {num} emitido pelo Suprimentos. Fornecedor: {forn}"

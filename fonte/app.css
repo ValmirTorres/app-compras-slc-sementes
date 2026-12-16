@@ -486,3 +486,19 @@ table.ant td a{color:var(--ink);font-weight:600}
 .rank li .tiny{grid-column:1}
 .rank li .dif{grid-column:2;grid-row:1/3;align-self:center}
 @media (max-width:640px){.kpis3{grid-template-columns:1fr}}
+
+/* painel: totalizadores */
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.sect-t{font-size:18px;margin:36px 0 14px}
+table.funil{width:100%;margin-top:14px}
+table.funil td,table.funil th{padding:12px 10px;vertical-align:middle}
+table.funil .vis{width:34%;min-width:140px}
+table.funil .b{display:block;height:10px;background:var(--soft);border-radius:5px;overflow:hidden}
+table.funil .b+.b{margin-top:5px}
+table.funil .b i{display:block;height:100%;border-radius:5px}
+table.funil .b.est i,.lg-est{background:#9db0a3}
+table.funil .b.ped i,.lg-ped{background:var(--green2)}
+@media(max-width:640px){table.funil .vis{display:none}}
+.cols.val b{white-space:nowrap;font-size:11px;letter-spacing:-.2px}
+.bar .v{white-space:nowrap}
+@media(max-width:520px){.kpi .v.sm{font-size:clamp(15px,4.4vw,19px);letter-spacing:-.3px}.kpis .kpi{padding-left:16px;padding-right:16px}}
