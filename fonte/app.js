@@ -602,12 +602,6 @@ PAGINAS.s = ([sid]) => {
         ? `${s.marca ? `<p><b>Marca e modelo:</b> ${esc(s.marca)}</p>` : ''}${s.desc ? `<p style="white-space:pre-wrap">${esc(s.desc)}</p>` : ''}${urlSegura(s.link) ? `<p><a href="${esc(urlSegura(s.link))}" target="_blank" rel="noopener noreferrer">Abrir link de referência</a></p>` : ''}`
         : '<p class="muted">Nenhuma: só o nome do item.</p>'}</div>
       <div class="trk">${trk}</div></section>
-    <section class="card pad" id="historico"><h2 style="margin-bottom:8px">Conversa e histórico</h2>
-      <form data-acao="comentar" class="stack-sm" style="margin:12px 0 8px">${H()}<textarea name="texto" rows="2" placeholder="Escreva para ${sup && !dono ? 'o solicitante' : 'o comprador'}" aria-label="Comentário"></textarea>
-        <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:space-between;align-items:center"><input type="file" name="arquivo" aria-label="Anexar arquivo"><button class="btn">Comentar</button></div></form>
-      <ul class="timeline">${[...(s.hist || [])].reverse().map((h) => `<li class="${h.tipo}"><span class="av ${h.por ? '' : 'sys'}">${h.por ? esc(iniciais(nomeDe(h.por))) : '·'}</span><div>
-        <div class="who"><b>${h.por ? esc(nomeDe(h.por)) : 'Sistema'}</b> · ${dataHora(h.em)}${h.tipo === 'pendencia' ? ' · devolveu para ajuste' : h.tipo === 'resposta' ? ' · ajustou e reenviou' : ''}</div>
-        <div class="txt">${esc(h.txt)}</div></div></li>`).join('')}</ul></section>
     <section class="card pad"><h2 style="margin-bottom:20px">Sobre a solicitação</h2><dl class="kv">
       <dt>Por que comprar</dt><dd>${esc(s.just)}</dd>
       ${s.impactos ? `<dt>Se atrasar</dt><dd>${esc(s.impactos)}</dd>` : ''}${s.obs ? `<dt>Observações</dt><dd>${esc(s.obs)}</dd>` : ''}
@@ -619,6 +613,12 @@ PAGINAS.s = ([sid]) => {
       ${s.nota ? `<dt>Avaliação</dt><dd>${'★'.repeat(s.nota)}<span class="muted">${'★'.repeat(5 - s.nota)}</span>${s.nota_txt ? `<div class="small">“${esc(s.nota_txt)}”</div>` : ''}</dd>` : ''}
       ${docs.length ? `<dt>Anexos</dt><dd><ul class="files">${docs.map((a) => `<li><button class="link" data-click="baixar" data-caminho="${esc(a.caminho)}" data-nome="${esc(a.nome)}">${esc(a.nome)}</button><span class="tiny muted">${a.tipo === 'foto' ? 'foto · ' : ''}${Math.max(1, Math.round(a.tam / 1024))} KB</span></li>`).join('')}</ul></dd>` : ''}
     </dl><p class="tiny muted" style="margin-top:18px">${esc(s.cod)}${s.origem === 'sharepoint' ? ' · importada do SharePoint' : ''}</p></section>
+    <section class="card pad" id="historico"><h2 style="margin-bottom:8px">Conversa e histórico</h2>
+      <form data-acao="comentar" class="stack-sm" style="margin:12px 0 8px">${H()}<textarea name="texto" rows="2" placeholder="Escreva para ${sup && !dono ? 'o solicitante' : 'o comprador'}" aria-label="Comentário"></textarea>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:space-between;align-items:center"><input type="file" name="arquivo" aria-label="Anexar arquivo"><button class="btn">Comentar</button></div></form>
+      <ul class="timeline">${[...(s.hist || [])].reverse().map((h) => `<li class="${h.tipo}"><span class="av ${h.por ? '' : 'sys'}">${h.por ? esc(iniciais(nomeDe(h.por))) : '·'}</span><div>
+        <div class="who"><b>${h.por ? esc(nomeDe(h.por)) : 'Sistema'}</b> · ${dataHora(h.em)}${h.tipo === 'pendencia' ? ' · devolveu para ajuste' : h.tipo === 'resposta' ? ' · ajustou e reenviou' : ''}</div>
+        <div class="txt">${esc(h.txt)}</div></div></li>`).join('')}</ul></section>
     ${antes.length ? `<section class="card"><div class="pad" style="padding-bottom:6px"><h2>${sup ? 'Compras anteriores deste item' : 'Você já pediu este item'}</h2>
       <p class="muted small" style="margin-top:6px">${sup ? 'Ajuda a achar fornecedor, preço e código SAP.' : 'Suas solicitações anteriores do mesmo item.'}</p></div>
       <div class="scroll"><table class="ant"><thead><tr><th>Quando</th>${sup ? '<th>Quem</th>' : ''}<th class="n">Qtd</th><th class="n">Preço</th><th>Fornecedor</th><th>RC / pedido</th><th>Resultado</th></tr></thead><tbody>

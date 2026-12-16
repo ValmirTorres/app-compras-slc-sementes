@@ -306,8 +306,9 @@ tbody tr.link-row:hover td{background:var(--soft)}
 .ficha .val{text-align:right;font-size:15px}
 .ficha .val b{display:block;font-size:22px;font-variant-numeric:tabular-nums}
 .ficha .val span{display:block;margin-top:2px}
-.ficha-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr));gap:1px;margin:22px 0 0;background:var(--line);border:1px solid var(--line);border-radius:12px;overflow:hidden}
-.ficha-grid>div{background:var(--card);padding:14px 16px;min-width:0}
+.ficha-grid{display:flex;flex-wrap:wrap;gap:1px;margin:22px 0 0;background:var(--line);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.ficha-grid>div{flex:1 1 180px;background:var(--card);padding:14px 16px;min-width:0}
+@media(max-width:700px){.ficha-grid>div{flex-basis:130px}}
 .ficha-grid dt,.ficha-spec .lbl{display:block;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--ink2);margin-bottom:6px}
 .ficha-grid dd{margin:0;font-size:17px;font-weight:650;color:var(--ink);overflow-wrap:anywhere}
 .ficha-grid dd small{display:block;font-size:14px;font-weight:500;color:var(--ink2);margin-top:3px}
