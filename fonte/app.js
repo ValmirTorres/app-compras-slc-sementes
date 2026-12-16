@@ -630,15 +630,17 @@ PAGINAS.s = ([sid]) => {
 
 // ------------------------------------------------------------------ compras (comprador)
 const ABAS = {
-  montar: ['Montar RC', 'Todas as linhas sem RC, da mais urgente para a menos. Junte as do mesmo destino numa RC só.'],
-  suprimentos: ['Com Suprimentos', 'RCs criadas, esperando o pedido do Suprimentos. Quando sair, lance o número do pedido.'],
-  entrega: ['Entrega', 'Pedidos emitidos. Mantenha a previsão em dia; o solicitante confirma quando chegar.'],
+  montar: ['Montar RC', 'Linhas que ainda precisam de RC, da mais urgente para a menos. Junte as do mesmo destino numa RC só.'],
+  suprimentos: ['Com Suprimentos', 'Linhas que já têm RC e esperam o pedido do Suprimentos. Importe o relatório de pedidos do SAP ou lance o número do pedido.'],
+  entrega: ['Entrega', 'Pedidos emitidos, esperando a entrega. Mantenha a previsão em dia; o solicitante confirma quando chegar.'],
   devolvidas: ['Devolvidas', 'Com o solicitante para ajuste.'],
-  atrasadas: ['Atrasadas', 'Todas as linhas com o prazo vencido, de todas as etapas. A mais atrasada primeiro.'],
 };
 const NOME_URG = { atrasada: 'Atrasada', critica: 'Prazo curto', apertada: 'Apertada', ok: 'Com folga' };
-const FOCOS = { justificar: 'atraso sem justificativa', problemas: 'problema na entrega' };
-const noFoco = (s, f) => (f === 'justificar' ? R.precisaJustificar(s) : f === 'problemas' ? R.problema(s) : true);
+const FOCOS = { sla_rc: 1, sla_pedido: 1, prev_vencida: 1, justificar: 1, problemas: 1 };
+const noFoco = (s, f) => (f === 'sla_rc' ? R.rcNoSla(cad(), s) === false
+  : f === 'sla_pedido' ? !!(s.rc && !s.oc && s.data_rc && R.dias(s.data_rc, R.hoje()) > R.param(cad(), 'sla_pedido_dias'))
+  : f === 'prev_vencida' ? !!(s.oc && s.prev && !s.rec && s.prev < R.hoje())
+  : f === 'justificar' ? R.precisaJustificar(s) : f === 'problemas' ? R.problema(s) : true);
 function filtrar(lista, q) {
   const b = (q.q || '').trim().toLowerCase();
   return lista.filter((s) => (!q.dep || s.dep === q.dep) && (!q.centro || s.centro === q.centro) && (!b || textoBusca(s).includes(b))
@@ -695,20 +697,16 @@ PAGINAS.compras = (_, q) => {
   const base = filtrar(Dados.todas().filter(R.aberta), { q: q.q });
   let abertas = base.filter((s) => passa(s));
   const foco = FOCOS[q.foco] ? q.foco : null;
-  const alertas = Object.entries(FOCOS).map(([k, n]) => [k, n, abertas.filter((s) => noFoco(s, k)).length]);
+  const etapaDe = (s) => (s.pend ? 'devolvidas' : { pendente: 'montar', rc: 'suprimentos', oc: 'entrega' }[R.etapaItem(s)]);
+  const dividir = (ls) => { const o = { montar: [], suprimentos: [], entrega: [], devolvidas: [] }; for (const s of ls) o[etapaDe(s)]?.push(s); return o; };
+  const atrasada = (s) => R.urgencia(s, pz).nivel === 'atrasada';
+  const Lt = dividir(abertas); // sem o destaque escolhido: é a base dos contadores
   abertas = abertas.filter((s) => noFoco(s, foco));
-  const L = { montar: [], suprimentos: [], entrega: [], devolvidas: [], atrasadas: [] };
-  for (const s of abertas) {
-    if (R.urgencia(s, pz).nivel === 'atrasada') L.atrasadas.push(s);
-    if (s.pend) { L.devolvidas.push(s); continue; }
-    const e = R.etapaItem(s);
-    if (e === 'pendente') L.montar.push(s); else if (e === 'rc') L.suprimentos.push(s); else if (e === 'oc') L.entrega.push(s);
-  }
+  const L = dividir(abertas);
   const aba = ABAS[q.aba] ? q.aba : 'montar';
   const filtros = { q: q.q, ...Object.fromEntries(FS.map(([k]) => [k, q[k]])) };
-  const etapaDe = (s) => (s.pend ? 'devolvidas' : { pendente: 'montar', rc: 'suprimentos', oc: 'entrega' }[R.etapaItem(s)]);
   const chip = ([k, nome, g, rot, ordem]) => {
-    const ls = base.filter((s) => (aba === 'atrasadas' ? R.urgencia(s, pz).nivel === 'atrasada' : etapaDe(s) === aba) && noFoco(s, foco) && passa(s, k));
+    const ls = base.filter((s) => etapaDe(s) === aba && noFoco(s, foco) && passa(s, k));
     const cont = new Map();
     for (const s of ls) { const v = String(g(s) ?? ''); if (v) cont.set(v, (cont.get(v) || 0) + 1); }
     const atual = q[k] || '';
@@ -726,6 +724,22 @@ PAGINAS.compras = (_, q) => {
     ${FS.map(chip).join('')}${algumFiltro ? `<a class="flimpar" href="${link('/compras', { aba, foco })}">Limpar filtros</a>` : ''}</div>`;
   const c = cad();
   const ms = Dados.montagens();
+  const metaRc = R.param(c, 'sla_rc_dias');
+  const metaPed = R.param(c, 'sla_pedido_dias');
+  const fx = (extra) => link('/compras', { aba, foco, ...filtros, ...extra });
+  const tile = (v, rot, href, alerta, on) => `<a class="rs${alerta && v ? ' alerta' : ''}${on ? ' on' : ''}" href="${href}"><b class="num">${v}</b><span>${rot}</span></a>`;
+  const T = Lt[aba] || [];
+  const tFoco = (k, rot) => { const n = T.filter((s) => noFoco(s, k)).length; return tile(n, rot, fx({ foco: foco === k ? '' : k }), true, foco === k); };
+  const tAtr = tile(T.filter(atrasada).length, 'com a data de entrega vencida', fx({ urg: q.urg === 'atrasada' ? '' : 'atrasada' }), true, q.urg === 'atrasada');
+  const tTodas = (rot) => tile(T.length, rot, fx({ foco: '', urg: '' }), false, !foco && !q.urg);
+  const qtdDe = (k) => new Set(T.map((s) => s[k])).size;
+  const resumo = {
+    montar: () => [tTodas('linhas esperando RC'), tFoco('sla_rc', `passaram de ${metaRc} dias sem RC`), tAtr, tFoco('justificar', 'atrasos sem justificativa')],
+    suprimentos: () => [tTodas(`linhas em ${plural(qtdDe('rc'), 'RC', 'RCs')} sem pedido`), tFoco('sla_pedido', `há mais de ${metaPed} dias com o Suprimentos`), tAtr,
+      `<label class="rs imp" title="Relatório de pedidos do SAP (ME2N) em .xlsx: lança o pedido e o valor comprado em cada solicitação"><b>⇪</b><span>Importar pedidos do SAP (ME2N)</span><input type="file" accept=".xlsx,.csv,.txt" data-relatorio-sap hidden></label>`],
+    entrega: () => [tTodas(`linhas em ${plural(qtdDe('oc'), 'pedido', 'pedidos')}`), tFoco('prev_vencida', 'com a previsão de entrega vencida'), tAtr, tFoco('problemas', 'com problema na entrega')],
+  }[aba];
+  const faixa = resumo ? `<div class="resumo">${resumo().join('')}</div>` : '';
 
   let corpo = '';
   if (aba === 'montar') {
@@ -775,18 +789,6 @@ PAGINAS.compras = (_, q) => {
             <button class="btn" data-acao="juntar">Juntar</button></div></details>
           <button type="button" class="btn pri" data-open="dlg-rc">Criar RC</button></span></div></form>`;
     } else corpo += `<div class="card empty"><h2>Nenhuma linha sem RC</h2><p>${Object.values(filtros).some(Boolean) || foco ? 'Nada com esse filtro.' : 'Tudo já está em alguma RC.'}</p></div>`;
-  } else if (aba === 'atrasadas') {
-    corpo = fbar;
-    const ls = L.atrasadas.sort((a, b) => R.dias(b.precisa, a.precisa) || ord(a, b));
-    const etapa = (s) => (s.pend ? '<span class="tag t-volta">Devolvida</span>' : s.oc ? `Pedido <b class="num">${esc(s.oc)}</b>` : s.rc ? `RC <b class="num">${esc(s.rc)}</b>` : '<b>Sem RC</b>');
-    corpo += ls.length ? `<div class="card scroll"><table class="lote total atr"><thead><tr><th>Atraso</th><th>Item</th><th>Quem pediu</th><th>Destino</th><th>Etapa</th><th>Motivo do atraso</th></tr></thead><tbody>
-      ${ls.map((s) => { const u = R.urgencia(s, pz); return `<tr class="link-row" data-href="#/s/${s.id}">
-        <td class="quando"><b class="num atr-d">${-u.dias} d</b><div class="tiny muted">desde ${dataCurta(s.precisa)}</div></td>
-        <td>${itemCel(s)}</td><td class="who">${quem(s)}</td>
-        <td class="dest"><b>${esc(s.centro)}</b><div class="tiny muted">${esc(s.cat)}</div></td>
-        <td class="small">${etapa(s)}</td>
-        <td class="small">${s.atraso_motivo ? esc(s.atraso_motivo) : '<span class="pz pz-atrasada">Sem justificativa</span>'}</td></tr>`; }).join('')}</tbody></table></div>`
-      : `<div class="card empty"><h2>Nada atrasado</h2><p>${algumFiltro || foco ? 'Nada atrasado com esse filtro.' : 'Todas as linhas em andamento estão dentro do prazo.'}</p></div>`;
   } else if (aba === 'devolvidas') {
     corpo = fbar;
     const ls = L.devolvidas.sort((a, b) => (a.pend_em || a.criado).localeCompare(b.pend_em || b.criado));
@@ -805,12 +807,22 @@ PAGINAS.compras = (_, q) => {
     else {
       corpo += `<form id="lote" data-acao="${aba === 'suprimentos' ? 'oc' : 'previsao'}"><div class="col">${grupos.map((gr, gi) => {
         const l0 = gr.linhas[0];
-        const sub = aba === 'suprimentos' ? [l0.data_rc && `criada em ${dataCurta(l0.data_rc)}`, [...new Set(gr.linhas.map((s) => s.centro))].join(', ')].filter(Boolean).join(' · ') : (l0.forn || '');
+        const centros = [...new Set(gr.linhas.map((s) => s.centro))].join(', ');
+        let sub;
+        if (aba === 'suprimentos') {
+          const d = l0.data_rc ? R.dias(l0.data_rc, R.hoje()) : null;
+          sub = [l0.data_rc && `criada em ${dataCurta(l0.data_rc)}`, d != null && `<b class="${d > metaPed ? 'pz pz-atrasada' : ''}">${d === 0 ? 'chegou hoje ao Suprimentos' : `há ${d} d com o Suprimentos`}</b>`, esc(centros)];
+        } else {
+          const d = l0.data_oc ? R.dias(l0.data_oc, R.hoje()) : null;
+          const rcs = [...new Set(gr.linhas.map((s) => s.rc).filter(Boolean))];
+          sub = [rcs.length && `RC <b class="num">${rcs.map(esc).join(', ')}</b>`, l0.forn && esc(l0.forn), l0.data_oc && `emitido em ${dataCurta(l0.data_oc)}`, d != null && `<b>${d === 0 ? 'emitido hoje' : `há ${d} d esperando entrega`}</b>`];
+        }
+        sub = sub.filter(Boolean).join(' · ');
         return `<section class="card grp"><header><label class="check"><input type="checkbox" data-todos="g${gi}" aria-label="Selecionar todas">
-          <span><b>${aba === 'suprimentos' ? 'RC' : 'Pedido'} ${esc(gr.k)}</b>${sub ? ` <span class="muted">· ${esc(sub)}</span>` : ''}</span></label><span class="tiny muted">${plural(gr.linhas.length, 'linha', 'linhas')}</span></header>
+          <span><b>${aba === 'suprimentos' ? 'RC' : 'Pedido'} ${esc(gr.k)}</b>${sub ? ` <span class="muted">· ${sub}</span>` : ''}</span></label><span class="tiny muted">${plural(gr.linhas.length, 'linha', 'linhas')}</span></header>
           <div class="scroll"><table class="lote"><tbody>${gr.linhas.map((s) => { const u = R.urgencia(s, pz); return `<tr data-g="g${gi}" data-destino="${esc(s.centro)}">
             <td class="ck"><input type="checkbox" name="itens" value="${s.id}" aria-label="Selecionar ${esc(s.titulo)}"></td><td>${itemCel(s)}</td><td class="who">${quem(s, true)}</td>
-            ${aba === 'suprimentos' ? `<td class="num tiny muted">item ${s.item_rc || '—'}</td>` : `<td class="tiny">${R.problema(s) ? `<span class="pz pz-atrasada">${R.RECEB[s.rec]}</span>` : s.prev ? `Previsão <b class="num">${dataCurta(s.prev)}</b>` : '<span class="muted">Sem previsão</span>'}</td>`}
+            ${aba === 'suprimentos' ? `<td class="num tiny muted">item ${s.item_rc || '—'}</td>` : `<td class="tiny">${R.problema(s) ? `<span class="pz pz-atrasada">${R.RECEB[s.rec]}</span>` : s.prev ? `Previsão <b class="num ${s.prev < R.hoje() ? 'pz-atrasada' : ''}">${dataCurta(s.prev)}</b>` : '<span class="muted">Sem previsão</span>'}</td>`}
             <td class="quando n">${chipUrg(u)}<div class="tiny">Até <b class="num">${dataCurta(s.precisa)}</b></div></td></tr>`; }).join('')}</tbody></table></div></section>`;
       }).join('')}</div>
       <div class="lotebar" id="lotebar" hidden><span><b data-n>0 linhas</b> <span class="aviso" data-aviso hidden>· destinos diferentes</span></span>
@@ -828,11 +840,10 @@ PAGINAS.compras = (_, q) => {
   aoRenderizar(prepararLote);
   const noHist = q.q ? filtrar(Dados.todas().filter((s) => !R.aberta(s)), { q: q.q }).length : 0;
   if (noHist) corpo += `<p class="muted small" style="margin-top:20px">Também há <a href="${link('/historico', { q: q.q })}">${plural(noHist, 'solicitação concluída', 'solicitações concluídas')} com “${esc(q.q)}”</a> no histórico.</p>`;
-  return `<div class="head"><div><h1>Compras</h1><p class="muted">${ABAS[aba][1]}</p>
-    <label class="btn sm imp-sap" title="Relatório de pedidos do SAP (ME2N) em .xlsx: lança o pedido e o valor comprado em cada solicitação">Importar pedidos do SAP<input type="file" accept=".xlsx,.csv,.txt" data-relatorio-sap hidden></label></div></div>
-  <nav class="steps" aria-label="Etapas">${Object.entries(ABAS).map(([k, [n]]) => `<a href="${link('/compras', { aba: k, foco, ...filtros })}" class="${aba === k ? 'on' : ''} ${k === 'devolvidas' ? 'side' : ''} ${k === 'atrasadas' ? 'side late' : ''}"><b>${L[k].length}</b><span>${n}</span></a>`).join('')}</nav>
-  ${alertas.some(([, , n]) => n) || foco ? `<div class="alerts" aria-label="Precisa de atenção"><span>Atenção:</span>${alertas.filter(([k, , n]) => n || foco === k).map(([k, n, qt]) =>
-    `<a href="${link('/compras', { aba, foco: foco === k ? '' : k, ...filtros })}" class="${foco === k ? 'on' : ''}"><b>${qt}</b> ${n}${foco === k ? ' ✕' : ''}</a>`).join('')}</div>` : ''}
+  return `<div class="head"><div><h1>Compras</h1><p class="muted">${ABAS[aba][1]}</p></div></div>
+  <nav class="steps" aria-label="Etapas">${Object.entries(ABAS).map(([k, [n]]) => { const na = Lt[k].filter(atrasada).length;
+    return `<a href="${link('/compras', { aba: k, ...filtros })}" class="${aba === k ? 'on' : ''} ${k === 'devolvidas' ? 'side' : ''}" ${aba === k ? 'aria-current="page"' : ''}><b>${Lt[k].length}</b><span>${n}</span>${na ? `<em class="st-atr">${plural(na, 'atrasada', 'atrasadas')}</em>` : '<em class="st-atr ok">nada atrasado</em>'}</a>`; }).join('')}</nav>
+  ${faixa}
   ${corpo}`;
 };
 
@@ -987,7 +998,7 @@ PAGINAS.painel = (_, q) => {
   ${secaoTotais(T)}
   <h2 class="sect-t">Prazos e qualidade</h2>
   <div class="kpis">
-    <a class="card kpi ${atrasadas.length ? 'alert' : ''}" href="${link('/compras', { aba: 'atrasadas' })}" style="text-decoration:none;color:inherit"><div class="l">Atrasadas agora</div><div class="v">${atrasadas.length}</div><div class="s">de ${abertas.length} em andamento</div></a>
+    <a class="card kpi ${atrasadas.length ? 'alert' : ''}" href="${link('/compras', { urg: 'atrasada' })}" style="text-decoration:none;color:inherit"><div class="l">Atrasadas agora</div><div class="v">${atrasadas.length}</div><div class="s">de ${abertas.length} em andamento</div></a>
     <div class="card kpi"><div class="l">RC criada no prazo</div><div class="v">${pct(sla.filter(Boolean).length, sla.length)}</div><div class="s">em até ${R.param(c, 'sla_rc_dias')} dias · ${sla.length} solicitações</div></div>
     <div class="card kpi"><div class="l">Entregue no prazo</div><div class="v">${pct(ent.filter((x) => x === 'entregue_no_prazo').length, ent.length)}</div><div class="s">na data pedida · ${ent.length} entregas com data</div></div>
     <div class="card kpi"><div class="l">Nota das compras</div><div class="v">${notas.length ? (notas.reduce((a, b) => a + b, 0) / notas.length).toFixed(1).replace('.', ',') : '—'}</div><div class="s">${notas.length} avaliações, de 1 a 5</div></div>

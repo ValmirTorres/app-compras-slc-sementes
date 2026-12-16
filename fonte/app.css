@@ -228,17 +228,27 @@ fieldset{border:0;margin:0;padding:0}
 .alerts a.on{border-color:var(--ink2);color:var(--ink)}
 .alerts a.zero{opacity:.55}
 /* compras (suprimentos): etapas, grupos e lote */
-.steps{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin-bottom:20px}
-.steps a.late b{color:var(--red)}
-.steps a.late.on{border-color:var(--red);box-shadow:inset 0 0 0 1px var(--red);color:var(--red)}
-table.atr .atr-d{color:var(--red);font-size:16px}
+.steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:16px}
+.steps a .st-atr{font-style:normal;font-size:12.5px;font-weight:700;color:var(--red);margin-top:4px}
+.steps a .st-atr.ok{color:var(--ink2);font-weight:500}
+.steps a.on{background:var(--card) var(--petala) no-repeat right -26px bottom -30px/110px auto}
+.resumo{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;margin-bottom:8px}
+.rs{display:flex;flex-direction:column;gap:2px;padding:14px 18px;background:var(--bg);text-decoration:none;color:var(--ink2);font-size:13.5px;font-weight:500;cursor:pointer;min-width:0}
+.rs b{font:700 24px/1.15 var(--font);color:var(--ink);font-variant-numeric:tabular-nums}
+.rs.alerta b{color:var(--red)}
+.rs:hover{background:var(--card)}
+.rs.on{background:var(--card);box-shadow:inset 0 -3px 0 var(--green2);color:var(--ink)}
+.rs.imp{background:var(--greenbg);color:var(--green2);font-weight:700;justify-content:center}
+.rs.imp b{color:var(--green2);font-size:20px}
+.rs.imp:hover{filter:brightness(1.05)}
+@media(max-width:900px){.resumo{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .steps a{display:flex;flex-direction:column;gap:2px;padding:16px 20px;border-radius:var(--r);background:var(--card);border:1px solid var(--line);text-decoration:none;color:var(--ink2);font-weight:600;font-size:14px;position:relative}
 .steps a b{font:700 28px/1 var(--font);color:var(--ink);font-variant-numeric:tabular-nums}
 .steps a:not(:last-child)::after{content:"›";position:absolute;right:-11px;top:50%;transform:translateY(-50%);color:var(--ink2);font-size:18px}
 .steps a.wait{border-style:dashed}
 .steps a.wait::after{content:none}
 .steps a.on{border-color:var(--green2);box-shadow:inset 0 0 0 1px var(--green2);color:var(--green2)}
-@media(max-width:700px){.steps{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.steps a{padding:10px 12px;font-size:12px;line-height:1.25}.steps a b{font-size:20px}.steps a::after{content:none !important}}
+@media(max-width:700px){.steps{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.steps a{padding:10px 12px;font-size:12px;line-height:1.25}.steps a b{font-size:20px}.steps a::after{content:none !important}}
 .grp>header{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 20px;border-bottom:1px solid var(--line);background:var(--soft);border-radius:var(--r) var(--r) 0 0}
 .grp>header .check{font-size:16px}
 table.lote td{padding:14px 20px;vertical-align:top}
@@ -511,7 +521,6 @@ table.total tbody tr:has(input:checked) td{background:var(--greenbg)}
 .steps a.side{border-style:dashed}
 .steps a.side::after{content:none}
 .steps a:nth-child(3)::after{content:none}
-@media(max-width:1000px) and (min-width:701px){.steps{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:700px){table.total thead{display:none}table.total td.ck{grid-row:span 5}}
 .fbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:14px 0}
 .fbusca{flex:1 1 220px;max-width:320px;margin:0}
