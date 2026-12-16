@@ -8,6 +8,86 @@
    Leitura: a página consulta o ramo a cada 20 s (resposta 304 quando nada mudou, sem custo) e baixa
    só os arquivos que mudaram. Gravação: lê a versão mais nova do arquivo, aplica a mudança e grava
    com o "sha" dela; se outra pessoa gravou no meio, o GitHub recusa e a mudança é reaplicada. */
+/** Tudo que vem do repositório passa por aqui antes de ir para a tela.
+ *  Quem tem o token consegue gravar dados forjados direto no GitHub (um id com HTML, um número que é texto,
+ *  um perfil inventado). O que não tem o formato esperado é descartado ou neutralizado, e o resto do app
+ *  só vê dados no formato certo. O arquivo no GitHub não é alterado (a gravação usa o dado original). */
+const Higiene = (() => {
+  const ID = /^[a-z]_[A-Za-z0-9]{1,40}$/;
+  const DATA = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
+  const ANEXO = /^anexos\/a_[a-z0-9]+\.enc$/;
+  const TIPOS = new Set(['evento', 'comentario', 'pendencia', 'resposta']);
+  const PAPEIS = new Set(['solicitante', 'suprimentos', 'admin']);
+  const PRIOS = new Set(['ALTA', 'MEDIA', 'BAIXA']);
+  const RECEB = new Set(['total', 'parcial', 'defeito']);
+  const NUMS = ['qtd', 'preco', 'oc_valor', 'oc_qtd', 'item_rc', 'nota'];
+  const DATAS = ['criado', 'atualizado', 'precisa', 'data_rc', 'data_oc', 'prev', 'data_rec', 'pend_em', 'retornou_em', 'avaliada_em'];
+  const LOGICOS = ['cancelada', 'ativo', 'trocar'];
+  let descartados = 0;
+  const num = (v) => (typeof v === 'number' && Number.isFinite(v) && Math.abs(v) < 1e12 ? v : null);
+  const ehData = (v) => typeof v === 'string' && DATA.test(v);
+  const ok = (cond) => { if (!cond) descartados++; return cond; };
+
+  /** Campos de texto não podem ser objetos; números e datas precisam ter o formato certo. */
+  function campos(o, fixos = []) {
+    for (const [k, v] of Object.entries(o)) {
+      if (fixos.includes(k)) continue;
+      if (NUMS.includes(k)) o[k] = v == null ? null : num(v);
+      else if (DATAS.includes(k)) o[k] = v == null || ehData(v) ? v : null;
+      else if (LOGICOS.includes(k)) o[k] = v === true;
+      else if (v != null && typeof v === 'object') o[k] = null;
+      else if (typeof v === 'number' || typeof v === 'boolean') o[k] = String(v);
+    }
+    return o;
+  }
+  function sol(s) {
+    if (!ok(s && typeof s === 'object' && !Array.isArray(s) && ID.test(s.id) && ehData(s.criado))) return null;
+    campos(s, ['hist', 'anexos']);
+    for (const k of ['por', 'resp']) if (s[k] != null && !ID.test(s[k])) s[k] = null;
+    if (!PRIOS.has(s.prio)) s.prio = 'MEDIA';
+    if (s.rec != null && !RECEB.has(s.rec)) s.rec = null;
+    if (s.nota != null && !(Number.isInteger(s.nota) && s.nota >= 1 && s.nota <= 5)) s.nota = null;
+    s.hist = (Array.isArray(s.hist) ? s.hist : []).filter((h) => h && typeof h === 'object').map((h) => ({
+      em: ehData(h.em) ? h.em : s.criado, por: ID.test(h.por) ? h.por : null,
+      tipo: TIPOS.has(h.tipo) ? h.tipo : 'evento', txt: typeof h.txt === 'string' ? h.txt : '' }));
+    s.anexos = (Array.isArray(s.anexos) ? s.anexos : []).filter((a) => a && ID.test(a.id) && ANEXO.test(a.caminho))
+      .map((a) => ({ ...campos({ ...a }, ['caminho']), tam: num(a.tam) || 0, tipo: a.tipo === 'foto' ? 'foto' : 'anexo' }));
+    return s;
+  }
+  function cadastros(c) {
+    if (!c || typeof c !== 'object') return c;
+    c.usuarios = (Array.isArray(c.usuarios) ? c.usuarios : []).filter((u) => ok(u && ID.test(u.id))).map((u) => {
+      campos(u);
+      if (!PAPEIS.has(u.papel)) u.papel = 'solicitante';
+      return u;
+    });
+    for (const k of ['departamentos', 'centros', 'unidades', 'motivos']) {
+      c[k] = (Array.isArray(c[k]) ? c[k] : []).filter((x) => x && typeof x === 'object').map((x) => campos(x));
+    }
+    const p = c.parametros && typeof c.parametros === 'object' ? c.parametros : {};
+    c.parametros = Object.fromEntries(Object.entries(p).filter(([, v]) => num(v) != null && v > 0 && v < 1000));
+    return c;
+  }
+  function montagens(ms) {
+    return (Array.isArray(ms) ? ms : []).filter((m) => ok(m && ID.test(m.id))).map((m) => {
+      campos(m, ['itens']);
+      if (m.por != null && !ID.test(m.por)) m.por = null;
+      m.itens = (Array.isArray(m.itens) ? m.itens : []).filter((x) => ID.test(x));
+      return m;
+    });
+  }
+  function limpar(caminho, dado) {
+    const antes = descartados;
+    let out = dado;
+    if (/^s\//.test(caminho)) out = (Array.isArray(dado) ? dado : []).map(sol).filter(Boolean);
+    else if (caminho === 'cadastros.json.enc') out = cadastros(dado);
+    else if (caminho === 'montagens.json.enc') out = montagens(dado);
+    if (descartados > antes) console.warn(`${caminho}: ${descartados - antes} registro(s) fora do formato foram ignorados.`);
+    return out;
+  }
+  return { limpar, descartados: () => descartados, ID };
+})();
+
 const Loja = (() => {
   let cfg = null;
   let chave = null;
@@ -74,7 +154,7 @@ const Loja = (() => {
       await Promise.all(arvore.map(async (x) => {
         vistos.add(x.path);
         if (arquivos[x.path]?.sha === x.sha) return;
-        arquivos[x.path] = { sha: x.sha, dado: await lerConteudo(await blob(x.sha, x.path), x.path) };
+        arquivos[x.path] = { sha: x.sha, dado: Higiene.limpar(x.path, await lerConteudo(await blob(x.sha, x.path), x.path)) };
         mudou = true;
       }));
       Object.keys(arquivos).forEach((p) => { if (!vistos.has(p)) { delete arquivos[p]; mudou = true; } });
@@ -114,7 +194,7 @@ const Loja = (() => {
           { method: 'PUT', body: JSON.stringify(corpo), headers: { 'Content-Type': 'application/json' } });
         if (w.ok) {
           const j = await w.json();
-          arquivos[caminho] = { sha: j.content.sha, dado: novo };
+          arquivos[caminho] = { sha: j.content.sha, dado: Higiene.limpar(caminho, structuredClone(novo)) };
           versao++;
           etag = null; // na próxima consulta, compara a árvore (pode haver gravações de outras pessoas no meio)
           try { localStorage.setItem(`compras:blob:${j.content.sha}`, txt); } catch { /* cache cheio */ }

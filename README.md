@@ -30,6 +30,22 @@ O próprio GitHub guarda os dados, **criptografados**.
 - **Senhas fracas podem ser quebradas fora do ar.** Como o `chaves.json` é público, uma senha curta pode ser adivinhada por tentativa. O app exige pelo menos 12 caracteres, sem o próprio e-mail e sem palavras comuns repetidas.
 - **Tirar o acesso de alguém** impede o login, mas a pessoa pode ter guardado a chave. Se sair alguém que não é de confiança, gere um token novo e reconstrua a página (veja "Trocar o token").
 
+- **Cada ação confere o perfil.** Além de a tela esconder o que cada perfil não pode fazer, a própria ação (lançar pedido, mudar perfil, dar acesso, cancelar, receber, avaliar…) recusa quem não tem permissão, mesmo chamada pelo console ou por formulário montado à mão.
+- **Dados fora do formato são ignorados na tela.** Quem tem o token poderia gravar dados forjados direto no GitHub (um id com HTML, uma quantidade negativa, um perfil inventado). O app descarta ou neutraliza esses valores antes de mostrar.
+- **Limites de bom senso:** quantidade maior que zero e até 1 milhão, preço e valor de pedido positivos e dentro de um teto; linhas de devolução ou estorno no relatório do SAP não entram na conta.
+- **Anexos que rodam programas são recusados** (.exe, .bat, .js, .ps1, planilhas e documentos com macro, entre outros).
+- **A exportação para Excel não leva fórmulas.** Texto que começa com `=`, `+`, `-` ou `@` sai como texto.
+
+### Auditoria
+
+O ramo de dados não pode ser reescrito (a regra do repositório bloqueia force push e exclusão), então toda mudança fica registrada e pode ser desfeita. Para ver o que mudou fora do comum, rode de vez em quando (não precisa de token):
+
+```powershell
+python -E -P ferramentas\compras.py auditoria --repo DONO/app-compras-dados --desde 2026-12-01
+```
+
+O relatório lista pessoas novas, mudanças de perfil, acessos criados ou removidos, senhas trocadas, solicitações apagadas, histórico apagado e campos importantes (quantidade, preço, pedido, valor, nota…) alterados sem registro no histórico da solicitação, que é o sinal de edição feita com o token fora do app. Ele fica em `.local/auditoria/`.
+
 ## Primeira publicação
 
 Pré-requisitos: Python 3.11+ com `pip install cryptography`, e Git.

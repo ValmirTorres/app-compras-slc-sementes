@@ -579,6 +579,131 @@ def valores_demo(a):
     print(f"\nPronto: {total} solicitações fictícias ganharam valor de pedido.")
 
 
+# ------------------------------------------------------------------ auditoria (o que mudou nos dados, e se foi pelo app)
+CAMPOS_VIGIADOS = ("por", "qtd", "preco", "titulo", "un", "rc", "item_rc", "oc", "oc_valor", "oc_moeda", "forn",
+                   "rec", "data_rec", "nota", "cancelada", "centro", "cobrar", "dep")
+
+
+def _git(pasta: Path, *args: str) -> str:
+    import subprocess  # noqa: PLC0415
+    r = subprocess.run(["git", "-c", "http.sslBackend=schannel", "-c", "core.quotepath=off", "-c", "core.longpaths=true", *args], cwd=pasta,
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if r.returncode != 0:
+        sys.exit(f"git {' '.join(args[:2])} falhou: {r.stderr.strip()}")
+    return r.stdout
+
+
+def auditoria(a):
+    """Percorre o histórico do ramo de dados (que não pode ser reescrito) e lista o que merece um olhar humano:
+    perfis e acessos que mudaram, senhas trocadas, solicitações apagadas, campos importantes alterados sem
+    registro no histórico da solicitação (sinal de edição feita fora do app, com o token) e histórico apagado.
+    O repositório de dados é público e cifrado: a cópia é feita sem token, e a chave mestra local decifra."""
+    pasta = Path(a.pasta).resolve()
+    k, sal = chave_mestra(pasta)
+    origem = a.origem or f"https://github.com/{a.repo}.git"
+    copia = pasta / "auditoria" / re.sub(r"[^A-Za-z0-9_.-]+", "_", a.repo or Path(origem).name)
+    if (copia / ".git").exists():
+        _git(copia, "fetch", "--quiet", "origin", f"+refs/heads/{a.ramo}:refs/remotes/origin/{a.ramo}")
+    else:
+        copia.parent.mkdir(parents=True, exist_ok=True)
+        _git(copia.parent, "clone", "--quiet", "--no-checkout", "--single-branch", "--branch", a.ramo, origem, copia.name)
+    ref = f"origin/{a.ramo}"
+    linhas = _git(copia, "log", "--reverse", "--format=%H|%cI|%s", ref).splitlines()
+
+    def ler(sha, caminho):
+        import subprocess  # noqa: PLC0415
+        r = subprocess.run(["git", "-c", "core.longpaths=true", "show", f"{sha}:{caminho}"], cwd=copia, capture_output=True)
+        if r.returncode != 0:
+            erro = r.stderr.decode("utf-8", "replace")
+            if "does not exist" in erro or "exists on disk" in erro:
+                return None  # o arquivo ainda não existia nesta gravação
+            sys.exit(f"git show falhou em {caminho}: {erro.strip()}")
+        obj = json.loads(r.stdout)
+        return decifrar_json(k, obj, aad_arquivo(caminho)) if caminho.endswith(".enc") else obj
+
+    anterior = {}  # caminho -> dado na versão anterior
+    nomes = {}     # email_hash -> "nome <email>"
+    achados = []
+
+    def achar(quando, msg, txt):
+        if not a.desde or quando[:10] >= a.desde:
+            achados.append(f"{quando[:16].replace('T', ' ')}  [{msg}]  {txt}")
+
+    for n, linha in enumerate(linhas):
+        sha, quando, msg = linha.split("|", 2)
+        primeiro = n == 0  # a primeira gravação só serve de ponto de partida
+        if primeiro:
+            mudados = _git(copia, "ls-tree", "-r", "--name-only", sha).splitlines()
+        else:
+            mudados = [x for x in _git(copia, "show", "--format=", "--name-only", sha).splitlines() if x]
+        for caminho in mudados:
+            if not CAMINHO_DADO.match(caminho) or caminho.startswith("anexos/"):
+                continue
+            try:
+                novo = ler(sha, caminho)
+            except Exception:  # noqa: BLE001
+                achar(quando, msg, f"{caminho}: conteúdo que a chave mestra não abre (forjado ou corrompido)")
+                continue
+            velho = anterior.get(caminho)
+            anterior[caminho] = novo
+            if caminho == "cadastros.json.enc":
+                for u in (novo or {}).get("usuarios", []):
+                    if isinstance(u, dict) and u.get("email"):
+                        nomes[email_hash(u["email"], sal)] = f"{u.get('nome')} <{u['email']}>"
+            if primeiro:
+                continue
+            if caminho == "cadastros.json.enc":
+                antes = {u["id"]: u for u in (velho or {}).get("usuarios", []) if isinstance(u, dict) and "id" in u}
+                for u in (novo or {}).get("usuarios", []):
+                    if not isinstance(u, dict):
+                        continue
+                    v = antes.get(u.get("id"))
+                    if v is None:
+                        achar(quando, msg, f"pessoa nova: {u.get('nome')} <{u.get('email')}>, perfil {u.get('papel')}")
+                        continue
+                    for campo in ("papel", "ativo", "email"):
+                        if v.get(campo) != u.get(campo):
+                            achar(quando, msg, f"{u.get('nome')}: {campo} {v.get(campo)!r} -> {u.get(campo)!r}")
+                for uid in set(antes) - {u.get("id") for u in (novo or {}).get("usuarios", []) if isinstance(u, dict)}:
+                    achar(quando, msg, f"pessoa apagada do cadastro: {antes[uid].get('nome')}")
+            elif caminho == "chaves.json":
+                velho, novo = velho or {}, novo or {}
+                for h in novo.keys() - velho.keys():
+                    achar(quando, msg, f"acesso criado: @@{h}@@")
+                for h in velho.keys() - novo.keys():
+                    achar(quando, msg, f"acesso removido: @@{h}@@")
+                for h in novo.keys() & velho.keys():
+                    if novo[h] != velho[h]:
+                        achar(quando, msg, f"senha trocada: @@{h}@@")
+            elif caminho.startswith("s/"):
+                antes = {s["id"]: s for s in (velho or []) if isinstance(s, dict) and "id" in s}
+                depois = {s["id"]: s for s in (novo or []) if isinstance(s, dict) and "id" in s}
+                for sid in antes.keys() - depois.keys():
+                    achar(quando, msg, f"solicitação apagada: {antes[sid].get('cod')} {antes[sid].get('titulo')}")
+                for sid in antes.keys() & depois.keys():
+                    s0, s1 = antes[sid], depois[sid]
+                    h0, h1 = s0.get("hist") or [], s1.get("hist") or []
+                    rot = f"{s1.get('cod')} {s1.get('titulo')}"
+                    if len(h1) < len(h0) or h1[:len(h0)] != h0:
+                        achar(quando, msg, f"{rot}: histórico apagado ou reescrito")
+                    mud = [c for c in CAMPOS_VIGIADOS if s0.get(c) != s1.get(c)]
+                    if mud and len(h1) <= len(h0):
+                        achar(quando, msg, f"{rot}: {', '.join(f'{c} {s0.get(c)!r} -> {s1.get(c)!r}' for c in mud)} sem registro no histórico")
+
+    import datetime  # noqa: PLC0415
+    # os nomes só são conhecidos depois de ler todos os cadastros (o acesso é gravado antes da pessoa)
+    achados = [re.sub(r"@@([0-9a-f]{64})@@", lambda m: nomes.get(m.group(1), f"e-mail desconhecido ({m.group(1)[:10]}…)"), x) for x in achados]
+    rel = pasta / "auditoria" / f"relatorio-{datetime.date.today().isoformat()}.txt"
+    cab = (f"Auditoria de {a.repo or origem}, ramo {a.ramo}: {len(linhas)} gravações"
+           f"{f' (achados desde {a.desde})' if a.desde else ''}.\n"
+           "Itens com 'sem registro no histórico', 'histórico apagado', 'conteúdo que a chave não abre' ou mudanças de perfil\n"
+           "e senha que você não reconhece indicam mudança feita fora do app. Tudo pode ser desfeito: o histórico do ramo não\n"
+           "pode ser reescrito, então a versão anterior de cada arquivo continua lá.\n\n")
+    rel.write_text(cab + ("\n".join(achados) or "Nada fora do comum.") + "\n", encoding="utf-8")
+    print(cab + ("\n".join(achados[-200:]) or "Nada fora do comum."))
+    print(f"\nRelatório completo em {rel}")
+
+
 # ------------------------------------------------------------------ servidor de teste (simula a API do GitHub)
 class GitFalso:
     """Um ramo só, com histórico de commits em memória e o estado atual gravado em disco."""
@@ -762,6 +887,13 @@ def main():
     vd.add_argument("--api", default=GITHUB_API)
     vd.set_defaults(f=valores_demo)
 
+    au = sub.add_parser("auditoria", help="lista mudanças de perfil, acesso e dados feitas fora do app (lê o histórico do ramo de dados)")
+    au.add_argument("--repo", help="dono/nome do repositório de DADOS (público; não precisa de token)")
+    au.add_argument("--origem", help="endereço ou pasta git no lugar do GitHub (para teste)")
+    au.add_argument("--ramo", default="dados")
+    au.add_argument("--desde", help="só mostra achados a partir desta data (AAAA-MM-DD)")
+    au.set_defaults(f=auditoria)
+
     v = sub.add_parser("conferir", help="confere que os dados e a página estão cifrados")
     v.add_argument("--pagina", default=str(RAIZ / "index.html"))
     v.set_defaults(f=conferir)
@@ -772,6 +904,8 @@ def main():
     s.set_defaults(f=servidor)
 
     a = p.parse_args()
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")  # acento que o terminal não mostra vira "?" em vez de erro
     a.f(a)
 
 

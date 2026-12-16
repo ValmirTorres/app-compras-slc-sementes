@@ -958,6 +958,45 @@ PAGINAS.admin = ([qual]) => {
 
 // ------------------------------------------------------------------ ações
 const A = {};
+/** Limites de bom senso: barram erro de digitação e valores forjados (quantidade negativa, preço absurdo). */
+const LIMITE = { qtd: 1_000_000, preco: 100_000_000, pedido: 10_000_000_000, texto: 200 };
+/** Arquivos que podem rodar código no computador de quem abre. Não são aceitos como anexo. */
+const EXT_PERIGOSA = /\.(exe|com|bat|cmd|msi|msp|scr|pif|cpl|dll|jar|js|jse|vbs|vbe|wsf|wsh|ps1|psm1|hta|lnk|reg|iso|img|vhd|xlsm|xltm|docm|dotm|pptm|potm|ppam|xlam|sh|apk|appx)$/i;
+
+// ------------------------------------------------------------------ permissões das ações
+// As telas já escondem o que cada perfil não pode fazer. Aqui a mesma regra vale para a própria ação,
+// mesmo que alguém monte o formulário à mão, mude o endereço ou chame a função pelo console.
+const eAdmin = () => App.usuario?.papel === 'admin';
+const daSol = (fd, regra) => { const s = Dados.sol(fd.get('sid')); return !!s && regra(App.usuario, s); };
+const PODE = {
+  'salvar-sol': (fd) => !fd.get('sid') || daSol(fd, R.podeEditar),
+  assumir: comprador, encaminhar: comprador, devolver: comprador, 'encerrar-pend': comprador, revisada: comprador,
+  'rc-direto': comprador, oc: comprador, previsao: comprador, atraso: comprador, imob: comprador, juntar: comprador, 'criar-rc': comprador,
+  reenviar: (fd) => daSol(fd, R.podeResponder),
+  comentar: (fd) => daSol(fd, R.podeVer),
+  receber: (fd) => daSol(fd, (u, s) => R.comprador(u) || s.por === u.id),
+  avaliar: (fd) => daSol(fd, R.podeAvaliar),
+  cancelar: (fd) => daSol(fd, R.podeCancelar),
+  'trocar-senha': () => true,
+  'dar-acesso': eAdmin, papel: eAdmin, 'param-salvar': eAdmin, 'cad-salvar': eAdmin,
+};
+/** Cliques que mudam dados. Os que só mudam a tela ficam liberados. */
+const PODE_CLIQUE = { 'nova-senha': eAdmin, 'tirar-acesso': eAdmin, 'aplicar-sap': comprador, tirar: comprador, 'desfazer-montagem': comprador };
+/** Chamado uma vez, depois que todas as ações existem: cada uma passa a conferir a permissão antes de rodar. */
+function protegerAcoes() {
+  for (const [nome, fn] of Object.entries(A)) {
+    A[nome] = async (fd, form) => {
+      if (!PODE[nome]?.(fd)) throw new Error('Você não tem permissão para fazer isso.');
+      return fn(fd, form);
+    };
+  }
+  for (const [nome, regra] of Object.entries(PODE_CLIQUE)) {
+    const fn = C[nome];
+    if (fn) C[nome] = (el) => (regra() ? fn(el) : flash('Você não tem permissão para fazer isso.', 'erro'));
+  }
+  Object.freeze(A);
+  Object.freeze(C);
+}
 async function rodar(fn, el) {
   const botoes = el ? [...el.querySelectorAll('button')] : [];
   botoes.forEach((b) => { b.disabled = true; });
@@ -979,6 +1018,7 @@ async function enviarArquivos(arquivos, tipo = 'anexo') {
   for (const f of arquivos) {
     if (!f || !f.size) continue;
     if (f.size > MAX_ANEXO) throw new Error(`“${f.name}” passa de 8 MB.`);
+    if (EXT_PERIGOSA.test(f.name)) throw new Error(`“${f.name}” não pode ser anexado: esse tipo de arquivo pode rodar programas. Mande em PDF, imagem ou planilha sem macro.`);
     const id = Dados.id('a_');
     const caminho = `anexos/${id}.enc`;
     await Loja.gravarAnexo(caminho, new Uint8Array(await f.arrayBuffer()), 'Anexo');
@@ -1016,9 +1056,11 @@ A['salvar-sol'] = async (fd, form) => {
     const linkRef = g('link').value.trim();
     const rot = form.querySelectorAll('[data-item]').length > 1 ? `Item ${n + 1}: ` : '';
     if (!titulo) erros.push(`${rot}diga o que precisa.`);
+    if (titulo.length > LIMITE.texto) erros.push(`${rot}o nome do item passa de ${LIMITE.texto} caracteres.`);
     if (!(qtd > 0)) erros.push(`${rot}quantidade inválida.`);
+    else if (qtd > LIMITE.qtd) erros.push(`${rot}quantidade grande demais. Confira.`);
     if (!un) erros.push(`${rot}escolha a unidade.`);
-    if (Number.isNaN(preco) || (preco != null && preco < 0)) erros.push(`${rot}preço inválido.`);
+    if (Number.isNaN(preco) || (preco != null && (preco < 0 || preco > LIMITE.preco))) erros.push(`${rot}preço inválido.`);
     if (linkRef && !/^https?:\/\//i.test(linkRef)) erros.push(`${rot}o link deve começar com http:// ou https://.`);
     const emb = cad().unidades.find((u) => u.sigla === un)?.grupo === 'Embalagem' ? g('emb').value.trim() || null : null;
     itens.push({ titulo, qtd, un, emb, preco: preco == null || Number.isNaN(preco) ? null : preco, desc: g('desc').value.trim() || null,
@@ -1130,7 +1172,7 @@ A.oc = async (fd, form) => {
   const forn = (fd.get('forn') || '').trim() || null;
   const prev = fd.get('prev') || null;
   const valor = (fd.get('valor_oc') || '').trim() ? lerNum(fd.get('valor_oc')) : null;
-  if (valor != null && !(valor >= 0)) throw new Error('Valor do pedido inválido.');
+  if (valor != null && !(valor > 0 && valor <= LIMITE.pedido)) throw new Error('Valor do pedido inválido.');
   if (valor != null && ids.length > 1) throw new Error('O valor do pedido vale para uma linha só. Lance o valor em cada solicitação ou importe o relatório do SAP.');
   await Dados.alterarVarias(ids, (s) => {
     if (valor != null) { s.oc_valor = valor; s.oc_moeda = 'BRL'; s.oc_qtd = s.qtd; }
@@ -1365,6 +1407,7 @@ C['desfazer-montagem'] = (el) => {
   rodar(async () => { await Dados.alterarMontagens((ms) => ms.filter((m) => m.id !== el.dataset.mid)); flash('Montagem desfeita. As linhas voltaram para a lista.'); ir('#/compras'); });
 };
 C.baixar = (el) => rodar(async () => {
+  if (EXT_PERIGOSA.test(el.dataset.nome || '') && !confirm(`“${el.dataset.nome}” é um tipo de arquivo que pode rodar programas. Só abra se souber quem mandou e o que é. Baixar mesmo assim?`)) return;
   const u8 = await Loja.lerAnexo(el.dataset.caminho);
   const url = URL.createObjectURL(new Blob([u8]));
   Object.assign(document.createElement('a'), { href: url, download: el.dataset.nome }).click();

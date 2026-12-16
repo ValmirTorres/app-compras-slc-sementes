@@ -189,9 +189,9 @@ function lerItensPlanilha(linhas) {
       preco: Planilha.numero(ix.preco != null ? r[ix.preco] : ''), desc: v(r, 'desc') || null, marca: v(r, 'marca').slice(0, 160) || null,
       sap: v(r, 'sap').slice(0, 40) || null, link: urlSegura(v(r, 'link')) };
     if (v(r, 'un') && !it.un) avisos.push(`Linha ${linha}: a unidade “${v(r, 'un')}” não existe no app. Escolha na lista.`);
-    if (!(it.qtd > 0)) avisos.push(`Linha ${linha}: quantidade vazia ou inválida.`);
+    if (!(it.qtd > 0) || it.qtd > LIMITE.qtd) { avisos.push(`Linha ${linha}: quantidade vazia ou inválida.`); it.qtd = null; }
     if (v(r, 'link') && !it.link) avisos.push(`Linha ${linha}: o link foi ignorado (precisa começar com http:// ou https://).`);
-    if (it.preco != null && it.preco < 0) it.preco = null;
+    if (it.preco != null && !(it.preco >= 0 && it.preco <= LIMITE.preco)) { avisos.push(`Linha ${linha}: preço inválido, deixado em branco.`); it.preco = null; }
     itens.push(it);
   });
   if (!itens.length) throw new Error('A planilha não tem nenhum item preenchido abaixo do cabeçalho.');
@@ -261,7 +261,7 @@ function lerRelatorioSap(linhas) {
   const v = (r, k) => (ix[k] != null ? r[ix[k]] : '');
   const grupos = new Map();
   const vistos = new Set();
-  const resumo = { linhas: 0, eliminadas: 0, semRc: 0 };
+  const resumo = { linhas: 0, eliminadas: 0, semRc: 0, invalidas: 0 };
   for (const r of linhas.slice(i0 + 1)) {
     const oc = digitos(v(r, 'oc'));
     if (!oc) continue;
@@ -276,6 +276,8 @@ function lerRelatorioSap(linhas) {
     const qtd = Planilha.numero(v(r, 'qtd')) || 0;
     const por = Planilha.numero(v(r, 'por')) || 1;
     const preco = Planilha.numero(v(r, 'preco')) || 0;
+    // devolução, estorno ou valor absurdo: não entra na conta (fica contado como linha inválida)
+    if (qtd < 0 || preco < 0 || por <= 0 || (qtd * preco) / por > LIMITE.pedido) { resumo.invalidas++; vistos.delete(chaveOc); continue; }
     const g = grupos.get(k) || { ocs: [], qtd: 0, valor: 0, moeda: String(v(r, 'moeda') || 'BRL').trim().toUpperCase() || 'BRL', forn: null, data: null };
     if (!g.ocs.includes(oc)) g.ocs.push(oc);
     g.qtd += qtd;
@@ -331,7 +333,7 @@ PAGINAS['importar-sap'] = () => {
     <div class="kpi flat"><div class="l">Já estavam em dia</div><div class="v sm">${p.iguais}</div><div class="s">nada muda nelas</div></div>
     <div class="kpi flat"><div class="l">Fora do app</div><div class="v sm">${p.foraDoApp}</div><div class="s">itens de RC do relatório sem solicitação aqui (outras áreas ou antigos)</div></div>
   </div>
-  <p class="muted small" style="margin-top:16px">Ignoradas: ${plural(p.eliminadas, 'linha eliminada', 'linhas eliminadas')} no SAP e ${plural(p.semRc, 'linha sem RC', 'linhas sem RC')}.
+  <p class="muted small" style="margin-top:16px">Ignoradas: ${plural(p.eliminadas, 'linha eliminada', 'linhas eliminadas')} no SAP, ${plural(p.semRc, 'linha sem RC', 'linhas sem RC')}${p.invalidas ? ` e ${plural(p.invalidas, 'linha com quantidade ou preço inválido (devolução, estorno ou valor absurdo)', 'linhas com quantidade ou preço inválido (devolução, estorno ou valor absurdo)')}` : ''}.
     O app liga cada linha à solicitação pelo número da RC e do item da RC. Preços “por 1.000” ou “por 50” já são convertidos para a unidade.</p></section>
   ${p.mudancas.length ? `<section class="card sect"><div class="scroll"><table><thead><tr><th>Solicitação</th><th>RC</th><th>Pedido</th><th>Fornecedor</th><th class="n">Estimado</th><th class="n">Pedido</th><th class="n">Diferença</th></tr></thead>
     <tbody>${linhas}</tbody></table></div>${p.mudancas.length > 300 ? `<p class="muted small pad">Mostrando 300 de ${p.mudancas.length}.</p>` : ''}</section>

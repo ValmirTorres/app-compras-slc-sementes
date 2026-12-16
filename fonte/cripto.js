@@ -90,7 +90,10 @@ const Cripto = (() => {
     return `${s.slice(0, 4)}-${s.slice(4, 8)}-${s.slice(8, 12)}-${s.slice(12)}`;
   }
 
-  const COMUNS = ['123456', 'senha', 'password', 'qwerty', 'abc123', 'slc', 'sementes', 'agricola', 'compras', 'brasil', 'admin', 'mudar'];
+  const COMUNS = ['123456', '654321', 'senha', 'password', 'qwerty', 'asdf', 'abc123', 'abcdef', 'slc', 'sementes', 'semente', 'agricola',
+    'compras', 'suprimentos', 'brasil', 'admin', 'mudar', 'trocar', 'teste', 'acesso', 'login', 'bemvindo', 'iloveyou', 'deus', 'jesus',
+    'amor', 'flamengo', 'corinthians', 'palmeiras', 'gremio', 'soja', 'algodao', 'milho', 'fazenda', 'janeiro', 'fevereiro', 'marco',
+    'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro', '2024', '2025', '2026', '2027'];
   /** Regras de senha: devolve o problema, ou null se estiver boa. */
   function problemaSenha(senha, email) {
     const s = String(senha || '');

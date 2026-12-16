@@ -151,7 +151,13 @@ const Planilha = (() => {
 
   /** Monta um .csv que o Excel em português abre direto (";" e acentos certos). */
   function paraCsv(linhas) {
-    const cel = (v) => { const t = String(v ?? ''); return /[;"\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+    // Texto que começa com = + - @ vira fórmula no Excel (e uma fórmula pode buscar coisas na internet ou rodar comandos).
+    // Um apóstrofo na frente faz o Excel mostrar como texto. Números (1.234,56 ou -5) passam como estão.
+    const cel = (v) => {
+      let t = String(v ?? '');
+      if (/^[=+\-@\t\r]/.test(t) && !/^-?[\d.,]+$/.test(t)) t = `'${t}`;
+      return /[;"\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+    };
     return `﻿${linhas.map((r) => r.map(cel).join(';')).join('\r\n')}`;
   }
 
