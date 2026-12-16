@@ -67,7 +67,7 @@ function totaisPainel(lista) {
 function secaoTotais(T) {
   const dif = r2(T.comp.ped - T.comp.est);
   const exec = T.ped(T.comOc);
-  const kpi = (l, v, s, cls = '') => `<div class="card kpi"><div class="l">${l}</div><div class="v ${cls}">${v}</div><div class="s">${s}</div></div>`;
+  const kpi = (l, v, s, cls = '', box = '') => `<div class="card kpi ${box}"><div class="l">${l}</div><div class="v ${cls}">${v}</div><div class="s">${s}</div></div>`;
   const etapas = [
     ['Solicitado', 'todas as solicitações não canceladas', T.validas, false],
     ['Em RC', 'já incluídas numa requisição no SAP', T.comRc, false],
@@ -86,7 +86,7 @@ function secaoTotais(T) {
   </div>
   <div class="kpis" style="margin-top:20px">
     ${kpi('Valor solicitado', moeda(T.est(T.validas)), `estimado por quem pediu${T.semPreco ? ` · ${plural(T.semPreco, 'item sem preço', 'itens sem preço')}` : ''}`, 'sm')}
-    ${kpi('Valor executado', moeda(exec), `soma dos pedidos emitidos${T.semValorOc ? ` · ${plural(T.semValorOc, 'pedido sem valor', 'pedidos sem valor')}` : ''}${T.outraMoeda ? ` · ${T.outraMoeda} em outra moeda` : ''}`, 'sm')}
+    ${kpi('Valor executado', moeda(exec), `soma dos pedidos emitidos${T.semValorOc ? ` · ${plural(T.semValorOc, 'pedido sem valor', 'pedidos sem valor')}` : ''}${T.outraMoeda ? ` · ${T.outraMoeda} em outra moeda` : ''}`, 'sm', 'hero')}
     ${kpi(dif > 0 ? 'Executado acima do solicitado' : dif < 0 ? 'Economia sobre o solicitado' : 'Solicitado x executado', T.comp.n ? `${dif > 0 ? '+' : dif < 0 ? '−' : ''}${moeda(Math.abs(dif))}` : '—',
       T.comp.n ? `${pctTxt(Math.abs(dif), T.comp.est)} ${dif >= 0 ? 'acima' : 'abaixo'} · em ${plural(T.comp.n, 'item', 'itens')} com os dois valores` : 'nenhum item com estimado e pedido', `sm ${dif > 0 ? 'mais' : dif < 0 ? 'menos' : ''}`)}
     ${kpi('Valor já entregue', moeda(T.ped(T.entregues)), 'valor dos pedidos já recebidos', 'sm')}

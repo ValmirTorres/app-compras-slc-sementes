@@ -106,8 +106,22 @@ function link(path, q = {}) {
 const ir = (h) => { if (location.hash === h) render(); else location.hash = h; };
 
 // ------------------------------------------------------------------ peças visuais
-const SIMBOLO = (t = 30) => `<svg width="${t}" height="${Math.round(t * 36.8 / 40.3)}" viewBox="11.5 -0.5 40.3 36.8" aria-hidden="true" fill="#70ac62"><path d="M33.9 27.31v7.92c0 .36.33.63.68.56 8-1.53 14.41-7.57 16.51-15.38.1-.36-.17-.72-.55-.72h-9.05c-4.19 0-7.59 3.41-7.59 7.62Z"/><path d="M21.68 19.69h-9.06c-.38 0-.65.36-.55.72 2.1 7.81 8.51 13.85 16.51 15.38.36.07.69-.2.69-.56v-7.92c0-4.21-3.4-7.62-7.59-7.62Z"/><path d="M43.69 0h-9.06c-.38 0-.65.36-.55.72 2.1 7.81 8.51 13.85 16.51 15.38.35.07.68-.2.68-.56V7.62C51.27 3.41 47.88 0 43.69 0Z"/><path d="M11.89 7.62v7.92c0 .36.33.63.68.56 8-1.53 14.41-7.57 16.51-15.38.1-.36-.17-.72-.54-.72h-9.06c-4.19 0-7.59 3.41-7.59 7.62Z"/></svg>`;
-const TEMA = `<button type="button" class="tema" data-click="tema" aria-label="Alternar tema claro ou escuro" title="Tema claro / escuro"><svg class="i-sol" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="i-lua" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>`;
+const SIMBOLO = (t = 30) => `<svg width="${t}" height="${Math.round(t * 36.8 / 40.3)}" viewBox="11.5 -0.5 40.3 36.8" aria-hidden="true" fill="#00C65E"><path d="M33.9 27.31v7.92c0 .36.33.63.68.56 8-1.53 14.41-7.57 16.51-15.38.1-.36-.17-.72-.55-.72h-9.05c-4.19 0-7.59 3.41-7.59 7.62Z"/><path d="M21.68 19.69h-9.06c-.38 0-.65.36-.55.72 2.1 7.81 8.51 13.85 16.51 15.38.36.07.69-.2.69-.56v-7.92c0-4.21-3.4-7.62-7.59-7.62Z"/><path d="M43.69 0h-9.06c-.38 0-.65.36-.55.72 2.1 7.81 8.51 13.85 16.51 15.38.35.07.68-.2.68-.56V7.62C51.27 3.41 47.88 0 43.69 0Z"/><path d="M11.89 7.62v7.92c0 .36.33.63.68.56 8-1.53 14.41-7.57 16.51-15.38.1-.36-.17-.72-.54-.72h-9.06c-4.19 0-7.59 3.41-7.59 7.62Z"/></svg>`;
+const SOL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
+const LUA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10z"/></svg>';
+const TEMA = `<button type="button" class="tema" data-click="tema" aria-label="Alternar tema claro ou escuro" title="Tema claro / escuro"><span class="p-clr">${SOL}Claro</span><span class="p-esc">${LUA}Escuro</span></button>`;
+const ICONE = {
+  compras: '<path d="M3 4h2l2.4 11.2a2 2 0 0 0 2 1.6h7.8a2 2 0 0 0 2-1.5L21 8H6.2"/><circle cx="10" cy="20.5" r="1"/><circle cx="17" cy="20.5" r="1"/>',
+  painel: '<path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/>',
+  historico: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/>',
+  minhas: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
+  nova: '<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>',
+  pessoas: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M21.5 20a6.5 6.5 0 0 0-4-6"/>',
+  cadastros: '<path d="M4 6h16M4 12h16M4 18h10"/>',
+};
+const icone = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONE[k]}</svg>`;
+const TITULO_PAG = { compras: 'Compras', painel: 'Painel', historico: 'Histórico', minhas: 'Minhas solicitações', nova: 'Nova solicitação',
+  s: 'Solicitação', editar: 'Editar solicitação', montagem: 'Montar RC', senha: 'Trocar senha', admin: 'Administração' };
 
 const chipStatus = (s) => { const st = R.status(s); return `<span class="chip st-${st}">${R.NOME[st]}</span>`; };
 const chipPrazo = (s) => { const p = R.prazo(s); return `<span class="pz pz-${p.situacao}">${p.texto}</span>`; };
@@ -125,32 +139,49 @@ const opcoes = (lista, sel, valor = (x) => x, rotulo = (x) => x) => lista.map((x
 // ------------------------------------------------------------------ layout
 function layout(corpo) {
   const u = App.usuario;
-  const p = rota().partes[0] || '';
-  const nav = comprador()
-    ? [['compras', 'Compras'], ['painel', 'Painel'], ['historico', 'Histórico']]
-    : [['minhas', 'Minhas solicitações']];
+  const partes = rota().partes;
+  const p = partes[0] || '';
+  const sub = p === 'admin' ? partes[1] : '';
+  const prin = comprador()
+    ? [['compras', 'Compras', 'Compras'], ['painel', 'Painel', 'Painel'], ['historico', 'Histórico', 'Histórico'], ['minhas', 'Minhas solicitações', 'Minhas']]
+    : [['minhas', 'Minhas solicitações', 'Minhas']];
+  const item = ([k, n, curto], cls = '', ic = k, ativo = p === k) => `<a href="#/${k}" class="${[ativo ? 'on' : '', cls].join(' ').trim()}" ${ativo ? 'aria-current="page"' : ''}>${icone(ic)}<span class="tl">${n}</span><span class="ts">${curto}</span></a>`;
+  const adm = u.papel === 'admin'
+    ? `<div class="lat-lbl adm">Administração</div><nav class="adm" aria-label="Administração">
+      ${item(['admin/usuarios', 'Pessoas e acessos', 'Pessoas'], 'adm', 'pessoas', sub === 'usuarios')}
+      ${item(['admin/cadastros', 'Cadastros', 'Cadastros'], 'adm', 'cadastros', sub === 'cadastros')}</nav>` : '';
+  const verComo = App.real.papel === 'admin'
+    ? `<div class="lat-box"><span class="lat-lbl" style="padding:0;margin:0">Ver o app como</span>
+      <span class="segm" role="group" aria-label="Ver o app como">${['admin', 'suprimentos', 'solicitante'].map((x) => `<button data-click="ver-como" data-papel="${x}" aria-pressed="${u.papel === x}">${x === 'admin' ? 'Admin' : x === 'suprimentos' ? 'Comprador' : 'Solicitante'}</button>`).join('')}</span></div>` : '';
+  const conta = `<details class="conta"><summary aria-label="Menu do usuário"><span class="av">${esc(iniciais(u.nome))}</span></summary>
+    <div class="menu">
+      <div class="who"><b>${esc(u.nome)}</b><div class="tiny muted">${PAPEIS[App.real.papel]}${u.dep ? ` · ${esc(u.dep)}` : ''}</div></div>
+      ${App.real.papel === 'admin' ? `<div class="vercomo" role="group" aria-label="Ver o app como"><span class="tiny muted">Ver o app como</span>
+        ${['admin', 'suprimentos', 'solicitante'].map((x) => `<button data-click="ver-como" data-papel="${x}" class="${u.papel === x ? 'on' : ''}" aria-pressed="${u.papel === x}">${PAPEIS[x]}</button>`).join('')}</div><hr>` : ''}
+      ${u.papel === 'admin' ? '<a href="#/admin/usuarios">Pessoas e acessos</a><a href="#/admin/cadastros">Cadastros</a>' : ''}
+      <a href="#/senha">Trocar senha</a><hr><button data-click="sair">Sair</button>
+    </div></details>`;
   const fl = App.flash.map((f) => `<div class="flash ${f.tipo}" role="status">${esc(f.txt)}</div>`).join('');
   App.flash = [];
-  return `<header class="top"><div class="wrap">
-    <a class="brand" href="${comprador() ? '#/compras' : '#/minhas'}">${SIMBOLO(30)}<span class="bt"><small>SLC Sementes</small>Compras</span></a>
-    <nav class="nav" aria-label="Principal">${nav.map(([k, n]) => `<a href="#/${k}" class="${p === k ? 'on' : ''}">${n}</a>`).join('')}</nav>
-    <div class="me">
-      <span class="sync" id="sync" aria-live="polite"></span>
-      ${TEMA}
-      <a class="btn sm light" href="#/nova">+ Nova solicitação</a>
-      <details><summary aria-label="Menu do usuário"><span class="av">${esc(iniciais(u.nome))}</span></summary>
-        <div class="menu">
-          <div class="who"><b>${esc(u.nome)}</b><div class="tiny muted">${PAPEIS[App.real.papel]}${u.dep ? ` · ${esc(u.dep)}` : ''}</div></div>
-          ${App.real.papel === 'admin' ? `<div class="vercomo" role="group" aria-label="Ver o app como"><span class="tiny muted">Ver o app como</span>
-            ${['admin', 'suprimentos', 'solicitante'].map((x) => `<button data-click="ver-como" data-papel="${x}" class="${u.papel === x ? 'on' : ''}" aria-pressed="${u.papel === x}">${PAPEIS[x]}</button>`).join('')}</div><hr>` : ''}
-          ${comprador() ? '<a href="#/minhas">Minhas solicitações</a>' : ''}
-          ${u.papel === 'admin' ? '<a href="#/admin/usuarios">Pessoas e acessos</a><a href="#/admin/cadastros">Cadastros</a>' : ''}
-          <a href="#/senha">Trocar senha</a><hr><button data-click="sair">Sair</button>
-        </div></details>
-    </div></div></header>
-  ${u.papel !== App.real.papel ? `<div class="faixa-vercomo"><div class="wrap"><span>Você está vendo o app como <b>${PAPEIS[u.papel]}</b>. Suas ações continuam sendo registradas no seu nome.</span>
-    <button class="link" data-click="ver-como" data-papel="admin">Voltar a administrador</button></div></div>` : ''}
-  <main><div class="wrap">${fl}${corpo}</div></main>`;
+  return `<div class="app"><aside class="lateral" aria-label="Menu principal">
+    <a class="lat-brand" href="${comprador() ? '#/compras' : '#/minhas'}">${SIMBOLO(30)}<span class="bt"><small>SLC Sementes</small>Compras</span></a>
+    <a class="btn pri lat-nova" href="#/nova">+ Nova solicitação</a>
+    <div><nav class="prin" aria-label="Principal">${prin.map((x) => item(x)).join('')}</nav>${adm}</div>
+    <div class="lat-pe">${verComo}
+      <div class="lat-user"><span class="who"><span class="av sm">${esc(iniciais(u.nome))}</span><span><b>${esc(u.nome)}</b>${PAPEIS[App.real.papel]}</span></span>
+        <span style="display:flex;gap:6px"><a class="btn sm" href="#/senha" title="Trocar senha" aria-label="Trocar senha">Senha</a><button class="btn sm" data-click="sair">Sair</button></span></div>
+      ${conta}
+    </div>
+  </aside>
+  <div class="appmain">
+    <div class="gbar"><div class="wrap">
+      <div class="crumb"><b>${esc(TITULO_PAG[p] || 'Compras')}</b><span>SLC Sementes · ${esc(u.nome)} · ${PAPEIS[u.papel]}</span></div>
+      <div class="gf"><span class="sync" id="sync" aria-live="polite"></span>${TEMA}</div>
+    </div></div>
+    ${u.papel !== App.real.papel ? `<div class="faixa-vercomo"><div class="wrap"><span>Você está vendo o app como <b>${PAPEIS[u.papel]}</b>. Suas ações continuam sendo registradas no seu nome.</span>
+      <button class="link" data-click="ver-como" data-papel="admin">Voltar a administrador</button></div></div>` : ''}
+    <main><div class="wrap">${fl}${corpo}</div></main>
+  </div></div>`;
 }
 
 function atualizarSync() {
