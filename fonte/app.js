@@ -730,14 +730,14 @@ PAGINAS.compras = (_, q) => {
   const tile = (v, rot, href, alerta, on) => `<a class="rs${alerta && v ? ' alerta' : ''}${on ? ' on' : ''}" href="${href}"><b class="num">${v}</b><span>${rot}</span></a>`;
   const T = Lt[aba] || [];
   const tFoco = (k, rot) => { const n = T.filter((s) => noFoco(s, k)).length; return tile(n, rot, fx({ foco: foco === k ? '' : k }), true, foco === k); };
-  const tAtr = tile(T.filter(atrasada).length, 'com a data de entrega vencida', fx({ urg: q.urg === 'atrasada' ? '' : 'atrasada' }), true, q.urg === 'atrasada');
+  const tAtr = tile(T.filter(atrasada).length, 'data de entrega vencida', fx({ urg: q.urg === 'atrasada' ? '' : 'atrasada' }), true, q.urg === 'atrasada');
   const tTodas = (rot) => tile(T.length, rot, fx({ foco: '', urg: '' }), false, !foco && !q.urg);
   const qtdDe = (k) => new Set(T.map((s) => s[k])).size;
   const resumo = {
     montar: () => [tTodas('linhas esperando RC'), tFoco('sla_rc', `passaram de ${metaRc} dias sem RC`), tAtr, tFoco('justificar', 'atrasos sem justificativa')],
     suprimentos: () => [tTodas(`linhas em ${plural(qtdDe('rc'), 'RC', 'RCs')} sem pedido`), tFoco('sla_pedido', `há mais de ${metaPed} dias com o Suprimentos`), tAtr,
-      `<label class="rs imp" title="Relatório de pedidos do SAP (ME2N) em .xlsx: lança o pedido e o valor comprado em cada solicitação"><b>⇪</b><span>Importar pedidos do SAP (ME2N)</span><input type="file" accept=".xlsx,.csv,.txt" data-relatorio-sap hidden></label>`],
-    entrega: () => [tTodas(`linhas em ${plural(qtdDe('oc'), 'pedido', 'pedidos')}`), tFoco('prev_vencida', 'com a previsão de entrega vencida'), tAtr, tFoco('problemas', 'com problema na entrega')],
+      `<label class="rs imp" title="Relatório de pedidos do SAP (ME2N) em .xlsx: lança o pedido e o valor comprado em cada solicitação"><b>⇪</b><span>Importar pedidos do SAP</span><input type="file" accept=".xlsx,.csv,.txt" data-relatorio-sap hidden></label>`],
+    entrega: () => [tTodas(`linhas em ${plural(qtdDe('oc'), 'pedido', 'pedidos')}`), tFoco('prev_vencida', 'previsão de entrega vencida'), tAtr, tFoco('problemas', 'com problema na entrega')],
   }[aba];
   const faixa = resumo ? `<div class="resumo">${resumo().join('')}</div>` : '';
 
