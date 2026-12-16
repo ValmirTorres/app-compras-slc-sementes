@@ -634,10 +634,11 @@ const ABAS = {
   suprimentos: ['Com Suprimentos', 'RCs criadas, esperando o pedido do Suprimentos. Quando sair, lance o número do pedido.'],
   entrega: ['Entrega', 'Pedidos emitidos. Mantenha a previsão em dia; o solicitante confirma quando chegar.'],
   devolvidas: ['Devolvidas', 'Com o solicitante para ajuste.'],
+  atrasadas: ['Atrasadas', 'Todas as linhas com o prazo vencido, de todas as etapas. A mais atrasada primeiro.'],
 };
 const NOME_URG = { atrasada: 'Atrasada', critica: 'Prazo curto', apertada: 'Apertada', ok: 'Com folga' };
-const FOCOS = { atrasadas: 'Atrasadas', justificar: 'Atraso sem justificativa', problemas: 'Problema na entrega' };
-const noFoco = (s, f) => (f === 'atrasadas' ? R.prazo(s).situacao === 'atrasada' : f === 'justificar' ? R.precisaJustificar(s) : f === 'problemas' ? R.problema(s) : true);
+const FOCOS = { justificar: 'atraso sem justificativa', problemas: 'problema na entrega' };
+const noFoco = (s, f) => (f === 'justificar' ? R.precisaJustificar(s) : f === 'problemas' ? R.problema(s) : true);
 function filtrar(lista, q) {
   const b = (q.q || '').trim().toLowerCase();
   return lista.filter((s) => (!q.dep || s.dep === q.dep) && (!q.centro || s.centro === q.centro) && (!b || textoBusca(s).includes(b))
@@ -696,8 +697,9 @@ PAGINAS.compras = (_, q) => {
   const foco = FOCOS[q.foco] ? q.foco : null;
   const alertas = Object.entries(FOCOS).map(([k, n]) => [k, n, abertas.filter((s) => noFoco(s, k)).length]);
   abertas = abertas.filter((s) => noFoco(s, foco));
-  const L = { montar: [], suprimentos: [], entrega: [], devolvidas: [] };
+  const L = { montar: [], suprimentos: [], entrega: [], devolvidas: [], atrasadas: [] };
   for (const s of abertas) {
+    if (R.urgencia(s, pz).nivel === 'atrasada') L.atrasadas.push(s);
     if (s.pend) { L.devolvidas.push(s); continue; }
     const e = R.etapaItem(s);
     if (e === 'pendente') L.montar.push(s); else if (e === 'rc') L.suprimentos.push(s); else if (e === 'oc') L.entrega.push(s);
@@ -706,7 +708,7 @@ PAGINAS.compras = (_, q) => {
   const filtros = { q: q.q, ...Object.fromEntries(FS.map(([k]) => [k, q[k]])) };
   const etapaDe = (s) => (s.pend ? 'devolvidas' : { pendente: 'montar', rc: 'suprimentos', oc: 'entrega' }[R.etapaItem(s)]);
   const chip = ([k, nome, g, rot, ordem]) => {
-    const ls = base.filter((s) => etapaDe(s) === aba && noFoco(s, foco) && passa(s, k));
+    const ls = base.filter((s) => (aba === 'atrasadas' ? R.urgencia(s, pz).nivel === 'atrasada' : etapaDe(s) === aba) && noFoco(s, foco) && passa(s, k));
     const cont = new Map();
     for (const s of ls) { const v = String(g(s) ?? ''); if (v) cont.set(v, (cont.get(v) || 0) + 1); }
     const atual = q[k] || '';
@@ -735,11 +737,10 @@ PAGINAS.compras = (_, q) => {
       <div class="sg-n"><b>${x.linhas.length}</b> ${x.linhas.length === 1 ? 'linha' : 'linhas'} · ${plural(x.pessoas, 'pessoa', 'pessoas')}</div>
       <div class="sg-u"><span class="urg u-${x.urg.nivel}">${x.urg.texto}</span></div>
       <button class="btn sm ${destaque ? 'pri' : ''}">${x.montagem ? 'Juntar à em montagem' : 'Montar esta RC'}</button></form></li>`;
-    corpo += ms.length ? `<div class="bundles" style="margin-bottom:20px">${ms.map((m) => {
+    corpo += ms.length ? `<div class="mont-mini"><span class="kicker">RC em montagem</span>${ms.map((m) => {
       const ss = m.itens.map(Dados.sol).filter(Boolean);
-      const np = new Set(ss.map((s) => s.por)).size;
-      return `<a class="card bundle draft" href="#/montagem/${m.id}"><span class="kicker">RC em montagem</span><b>${esc(m.centro || 'Destinos variados')}${m.cat ? ` · ${esc(m.cat)}` : ''}</b>
-        <span class="muted small">${plural(ss.length, 'linha', 'linhas')} de ${plural(np, 'pessoa', 'pessoas')} · por ${esc(nomeDe(m.por))}</span><span class="go">Abrir e criar a RC →</span></a>`;
+      return `<a class="mchip" href="#/montagem/${m.id}" title="Abrir e criar a RC · montada por ${esc(nomeDe(m.por))}"><b>${esc(m.centro || 'Vários destinos')}${m.cat ? ` · ${esc(m.cat)}` : ''}</b>
+        <span>${plural(ss.length, 'linha', 'linhas')} · ${esc(nomeDe(m.por).split(' ')[0])}</span><i aria-hidden="true">→</i></a>`;
     }).join('')}</div>` : '';
     if (sg.length) {
       corpo += `<details class="sugs-mini"><summary>Sugestões de RC <span class="c">${sg.length}</span> <span class="tiny muted">linhas soltas do mesmo destino e categoria</span></summary>
@@ -774,6 +775,18 @@ PAGINAS.compras = (_, q) => {
             <button class="btn" data-acao="juntar">Juntar</button></div></details>
           <button type="button" class="btn pri" data-open="dlg-rc">Criar RC</button></span></div></form>`;
     } else corpo += `<div class="card empty"><h2>Nenhuma linha sem RC</h2><p>${Object.values(filtros).some(Boolean) || foco ? 'Nada com esse filtro.' : 'Tudo já está em alguma RC.'}</p></div>`;
+  } else if (aba === 'atrasadas') {
+    corpo = fbar;
+    const ls = L.atrasadas.sort((a, b) => R.dias(b.precisa, a.precisa) || ord(a, b));
+    const etapa = (s) => (s.pend ? '<span class="tag t-volta">Devolvida</span>' : s.oc ? `Pedido <b class="num">${esc(s.oc)}</b>` : s.rc ? `RC <b class="num">${esc(s.rc)}</b>` : '<b>Sem RC</b>');
+    corpo += ls.length ? `<div class="card scroll"><table class="lote total atr"><thead><tr><th>Atraso</th><th>Item</th><th>Quem pediu</th><th>Destino</th><th>Etapa</th><th>Motivo do atraso</th></tr></thead><tbody>
+      ${ls.map((s) => { const u = R.urgencia(s, pz); return `<tr class="link-row" data-href="#/s/${s.id}">
+        <td class="quando"><b class="num atr-d">${-u.dias} d</b><div class="tiny muted">desde ${dataCurta(s.precisa)}</div></td>
+        <td>${itemCel(s)}</td><td class="who">${quem(s)}</td>
+        <td class="dest"><b>${esc(s.centro)}</b><div class="tiny muted">${esc(s.cat)}</div></td>
+        <td class="small">${etapa(s)}</td>
+        <td class="small">${s.atraso_motivo ? esc(s.atraso_motivo) : '<span class="pz pz-atrasada">Sem justificativa</span>'}</td></tr>`; }).join('')}</tbody></table></div>`
+      : `<div class="card empty"><h2>Nada atrasado</h2><p>${algumFiltro || foco ? 'Nada atrasado com esse filtro.' : 'Todas as linhas em andamento estão dentro do prazo.'}</p></div>`;
   } else if (aba === 'devolvidas') {
     corpo = fbar;
     const ls = L.devolvidas.sort((a, b) => (a.pend_em || a.criado).localeCompare(b.pend_em || b.criado));
@@ -817,9 +830,9 @@ PAGINAS.compras = (_, q) => {
   if (noHist) corpo += `<p class="muted small" style="margin-top:20px">Também há <a href="${link('/historico', { q: q.q })}">${plural(noHist, 'solicitação concluída', 'solicitações concluídas')} com “${esc(q.q)}”</a> no histórico.</p>`;
   return `<div class="head"><div><h1>Compras</h1><p class="muted">${ABAS[aba][1]}</p>
     <label class="btn sm imp-sap" title="Relatório de pedidos do SAP (ME2N) em .xlsx: lança o pedido e o valor comprado em cada solicitação">Importar pedidos do SAP<input type="file" accept=".xlsx,.csv,.txt" data-relatorio-sap hidden></label></div></div>
-  <nav class="steps" aria-label="Etapas">${Object.entries(ABAS).map(([k, [n]]) => `<a href="${link('/compras', { aba: k, foco, ...filtros })}" class="${aba === k ? 'on' : ''} ${k === 'devolvidas' ? 'side' : ''}"><b>${L[k].length}</b><span>${n}</span></a>`).join('')}</nav>
-  ${alertas.some(([, , n]) => n) || foco ? `<div class="alerts" aria-label="Precisa de atenção"><span class="tiny muted">Atenção:</span>${alertas.filter(([k, , n]) => n || foco === k).map(([k, n, qt]) =>
-    `<a href="${link('/compras', { aba, foco: foco === k ? '' : k, ...filtros })}" class="${foco === k ? 'on' : ''} hot"><b>${qt}</b>${n}${foco === k ? ' ✕' : ''}</a>`).join('')}</div>` : ''}
+  <nav class="steps" aria-label="Etapas">${Object.entries(ABAS).map(([k, [n]]) => `<a href="${link('/compras', { aba: k, foco, ...filtros })}" class="${aba === k ? 'on' : ''} ${k === 'devolvidas' ? 'side' : ''} ${k === 'atrasadas' ? 'side late' : ''}"><b>${L[k].length}</b><span>${n}</span></a>`).join('')}</nav>
+  ${alertas.some(([, , n]) => n) || foco ? `<div class="alerts" aria-label="Precisa de atenção"><span>Atenção:</span>${alertas.filter(([k, , n]) => n || foco === k).map(([k, n, qt]) =>
+    `<a href="${link('/compras', { aba, foco: foco === k ? '' : k, ...filtros })}" class="${foco === k ? 'on' : ''}"><b>${qt}</b> ${n}${foco === k ? ' ✕' : ''}</a>`).join('')}</div>` : ''}
   ${corpo}`;
 };
 
@@ -974,7 +987,7 @@ PAGINAS.painel = (_, q) => {
   ${secaoTotais(T)}
   <h2 class="sect-t">Prazos e qualidade</h2>
   <div class="kpis">
-    <a class="card kpi ${atrasadas.length ? 'alert' : ''}" href="${link('/compras', { foco: 'atrasadas' })}" style="text-decoration:none;color:inherit"><div class="l">Atrasadas agora</div><div class="v">${atrasadas.length}</div><div class="s">de ${abertas.length} em andamento</div></a>
+    <a class="card kpi ${atrasadas.length ? 'alert' : ''}" href="${link('/compras', { aba: 'atrasadas' })}" style="text-decoration:none;color:inherit"><div class="l">Atrasadas agora</div><div class="v">${atrasadas.length}</div><div class="s">de ${abertas.length} em andamento</div></a>
     <div class="card kpi"><div class="l">RC criada no prazo</div><div class="v">${pct(sla.filter(Boolean).length, sla.length)}</div><div class="s">em até ${R.param(c, 'sla_rc_dias')} dias · ${sla.length} solicitações</div></div>
     <div class="card kpi"><div class="l">Entregue no prazo</div><div class="v">${pct(ent.filter((x) => x === 'entregue_no_prazo').length, ent.length)}</div><div class="s">na data pedida · ${ent.length} entregas com data</div></div>
     <div class="card kpi"><div class="l">Nota das compras</div><div class="v">${notas.length ? (notas.reduce((a, b) => a + b, 0) / notas.length).toFixed(1).replace('.', ',') : '—'}</div><div class="s">${notas.length} avaliações, de 1 a 5</div></div>

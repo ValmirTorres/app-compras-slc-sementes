@@ -221,21 +221,24 @@ fieldset{border:0;margin:0;padding:0}
 .empty h2{color:var(--ink);margin-bottom:8px}
 .empty .btn{margin-top:20px}
 /* board (suprimentos) */
-.alerts{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:20px}
-.alerts a{display:flex;align-items:baseline;gap:8px;padding:10px 16px;border-radius:12px;background:var(--card);border:1px solid var(--line);text-decoration:none;color:var(--ink2);font-size:14px;font-weight:600}
-.alerts a b{font:700 20px var(--font);color:var(--ink);font-variant-numeric:tabular-nums}
-.alerts a.hot b{color:var(--red)}
-.alerts a.on{border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
+.alerts{display:flex;gap:6px 14px;flex-wrap:wrap;align-items:center;margin:-6px 0 18px;font-size:13px;color:var(--ink2)}
+.alerts a{display:inline-flex;align-items:baseline;gap:4px;padding:3px 10px;border-radius:999px;border:1px solid transparent;text-decoration:none;color:var(--ink2);font-size:13px;font-weight:500}
+.alerts a:hover{border-color:var(--line);color:var(--ink)}
+.alerts a b{font-weight:700;color:var(--red);font-variant-numeric:tabular-nums}
+.alerts a.on{border-color:var(--ink2);color:var(--ink)}
 .alerts a.zero{opacity:.55}
 /* compras (suprimentos): etapas, grupos e lote */
-.steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:20px}
+.steps{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin-bottom:20px}
+.steps a.late b{color:var(--red)}
+.steps a.late.on{border-color:var(--red);box-shadow:inset 0 0 0 1px var(--red);color:var(--red)}
+table.atr .atr-d{color:var(--red);font-size:16px}
 .steps a{display:flex;flex-direction:column;gap:2px;padding:16px 20px;border-radius:var(--r);background:var(--card);border:1px solid var(--line);text-decoration:none;color:var(--ink2);font-weight:600;font-size:14px;position:relative}
 .steps a b{font:700 28px/1 var(--font);color:var(--ink);font-variant-numeric:tabular-nums}
 .steps a:not(:last-child)::after{content:"›";position:absolute;right:-11px;top:50%;transform:translateY(-50%);color:var(--ink2);font-size:18px}
 .steps a.wait{border-style:dashed}
 .steps a.wait::after{content:none}
 .steps a.on{border-color:var(--green2);box-shadow:inset 0 0 0 1px var(--green2);color:var(--green2)}
-@media(max-width:700px){.steps{grid-template-columns:repeat(2,minmax(0,1fr))}.steps a::after{content:none !important}}
+@media(max-width:700px){.steps{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.steps a{padding:10px 12px;font-size:12px;line-height:1.25}.steps a b{font-size:20px}.steps a::after{content:none !important}}
 .grp>header{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 20px;border-bottom:1px solid var(--line);background:var(--soft);border-radius:var(--r) var(--r) 0 0}
 .grp>header .check{font-size:16px}
 table.lote td{padding:14px 20px;vertical-align:top}
@@ -485,6 +488,12 @@ dialog .acts{display:flex;justify-content:flex-end;gap:10px;margin-top:20px;flex
 .t-mont{background:var(--greenbg);color:var(--green2)}
 .warnline{margin-top:12px;color:var(--orange);font-weight:600;font-size:14px}
 /* RCs sugeridas / em montagem */
+.mont-mini{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin-bottom:6px}
+.mont-mini .kicker{margin-right:4px}
+.mchip{display:inline-flex;align-items:baseline;gap:8px;padding:7px 14px;border-radius:999px;border:1px solid var(--green2);background:var(--greenbg);color:var(--ink);text-decoration:none;font-size:14px}
+.mchip span{color:var(--ink2);font-size:13px}
+.mchip i{font-style:normal;color:var(--green2);font-weight:700}
+.mchip:hover{background:var(--card)}
 .bundles{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr));gap:14px}
 .bundle{display:flex;flex-direction:column;gap:6px;padding:18px 20px;text-decoration:none;color:inherit;position:relative;overflow:hidden}
 .bundle b{font-size:17px;line-height:1.25}
@@ -501,7 +510,8 @@ table.total tbody tr:hover td{background:var(--soft)}
 table.total tbody tr:has(input:checked) td{background:var(--greenbg)}
 .steps a.side{border-style:dashed}
 .steps a.side::after{content:none}
-.steps a:nth-last-child(2)::after{content:none}
+.steps a:nth-child(3)::after{content:none}
+@media(max-width:1000px) and (min-width:701px){.steps{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:700px){table.total thead{display:none}table.total td.ck{grid-row:span 5}}
 .fbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:14px 0}
 .fbusca{flex:1 1 220px;max-width:320px;margin:0}
