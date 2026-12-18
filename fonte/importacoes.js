@@ -11,7 +11,7 @@ function difPedido(s) {
   if (rc == null || oc == null || (s.oc_moeda && s.oc_moeda !== 'BRL')) return null;
   return { rc, oc, dif: r2(oc - rc), pct: rc ? (oc - rc) / rc : null };
 }
-const valorMoeda = (v, m) => (m && m !== 'BRL' ? `${m} ${Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : moeda(v));
+const valorMoeda = (v, m) => (m && m !== 'BRL' ? `${esc(m)} ${Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : moeda(v));
 function chipDif(d, curto = false) {
   if (!d) return '';
   if (Math.abs(d.dif) < 0.01) return '<span class="dif dif-igual">igual ao estimado</span>';
@@ -103,8 +103,8 @@ function secaoTotais(T) {
 
 /** Valor dos pedidos por mês de emissão e os fornecedores que mais receberam. */
 function secaoMovimentado(T) {
-  const meses = {};
-  const forn = {};
+  const meses = dic();
+  const forn = dic(); // a chave é texto digitado: um fornecedor “__proto__” não pode alterar os objetos do app
   for (const s of T.comOc) {
     const v = pedidoBRL(s);
     if (v == null) continue;
@@ -278,7 +278,9 @@ function lerRelatorioSap(linhas) {
     const preco = Planilha.numero(v(r, 'preco')) || 0;
     // devolução, estorno ou valor absurdo: não entra na conta (fica contado como linha inválida)
     if (qtd < 0 || preco < 0 || por <= 0 || (qtd * preco) / por > LIMITE.pedido) { resumo.invalidas++; vistos.delete(chaveOc); continue; }
-    const g = grupos.get(k) || { ocs: [], qtd: 0, valor: 0, moeda: String(v(r, 'moeda') || 'BRL').trim().toUpperCase() || 'BRL', forn: null, data: null };
+    const moedaLin = String(v(r, 'moeda') || 'BRL').trim().toUpperCase() || 'BRL';
+    if (!Higiene.MOEDA.test(moedaLin)) { resumo.invalidas++; vistos.delete(chaveOc); continue; }
+    const g = grupos.get(k) || { ocs: [], qtd: 0, valor: 0, moeda: moedaLin, forn: null, data: null };
     if (!g.ocs.includes(oc)) g.ocs.push(oc);
     g.qtd += qtd;
     g.valor += (qtd * preco) / por;
@@ -304,7 +306,7 @@ function planoSap({ grupos, resumo }, arquivo) {
     const novo = { oc: g.ocs.join(' / '), data_oc: s.data_oc || g.data || R.hoje(), forn: g.forn || s.forn || null,
       oc_qtd: Math.round(g.qtd * 1000) / 1000, oc_valor: r2(g.valor), oc_moeda: g.moeda };
     if (Object.keys(novo).every((x) => String(s[x] ?? '') === String(novo[x] ?? ''))) { iguais++; continue; }
-    mudancas.push({ id: s.id, novo, novoPedido: !s.oc });
+    mudancas.push({ id: s.id, novo, novoPedido: !s.oc, rc: s.rc, item_rc: s.item_rc });
   }
   return { arquivo, ...resumo, itensRelatorio: grupos.size, foraDoApp: grupos.size - achados.size, iguais, mudancas };
 }
@@ -353,7 +355,7 @@ C['aplicar-sap'] = (el) => rodar(async () => {
     Object.assign(s, m.novo);
     const d = difPedido(s);
     reg(s, `${antes ? `Pedido ${m.novo.oc} atualizado` : `Pedido (OC) ${m.novo.oc} lançado`} pelo relatório do SAP: ${valorMoeda(m.novo.oc_valor, m.novo.oc_moeda)}${m.novo.forn ? `, ${m.novo.forn}` : ''}${d ? `. Estimado na RC: ${moeda(d.rc)}` : ''}.`);
-  }, 'Relatório de pedidos do SAP');
+  }, (s) => { const m = porId.get(s.id); return !s.cancelada && s.rc === m?.rc && s.item_rc === m?.item_rc; });
   const n = p.mudancas.length;
   App.importacao = null;
   flash(`${plural(n, 'solicitação atualizada', 'solicitações atualizadas')} pelo relatório do SAP.`);

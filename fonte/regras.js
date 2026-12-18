@@ -6,9 +6,9 @@ const R = (() => {
     ['oc_emitida', 'Pedido emitido'], ['entregue', 'Entregue']];
   const NOME = { ...Object.fromEntries(ETAPAS), aguardando_info: 'Devolvida para ajuste', cancelada: 'Cancelada' };
   const ORDEM = Object.fromEntries(ETAPAS.map(([k], i) => [k, i]));
-  const PRIO = { ALTA: 'Alta', MEDIA: 'Média', BAIXA: 'Baixa' };
+  const PRIO = dic({ ALTA: 'Alta', MEDIA: 'Média', BAIXA: 'Baixa' });
   const PESO = { ALTA: 0, MEDIA: 1, BAIXA: 2 };
-  const RECEB = { total: 'Recebido completo', parcial: 'Recebido parcialmente', defeito: 'Recebido com defeito' };
+  const RECEB = dic({ total: 'Recebido completo', parcial: 'Recebido parcialmente', defeito: 'Recebido com defeito' });
   const NIVEIS = { atrasada: [0, 'Atrasada'], critica: [1, 'Prazo curto'], apertada: [2, 'Apertada'], ok: [3, 'Com folga'] };
   const PARAM_PADRAO = { sla_rc_dias: 5, sla_pedido_dias: 10, prazo_tipico_ALTA: 10, prazo_tipico_MEDIA: 25, prazo_tipico_BAIXA: 35,
     nota_minima_sem_comentario: 4 };

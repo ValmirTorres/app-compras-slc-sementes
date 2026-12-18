@@ -6,6 +6,9 @@ Comandos:
   construir  Gera o index.html cifrado (a página publicada no GitHub Pages).
   enviar     Envia os arquivos de dados para o ramo "dados" do repositório de dados, pela API do GitHub.
   servidor   Simula o GitHub localmente para testar tudo sem internet.
+  acesso     Cria ou renova o login de alguém.
+  trocar-chave  Troca a chave mestra: recifra todos os dados e dá senha provisória nova a todos.
+  auditoria  Lista o que mudou nos dados e merece um olhar humano.
   conferir   Confere que tudo o que vai para o GitHub está cifrado e abre com a chave.
 
 Tudo o que é sigiloso fica em .local/ (fora do git): a chave mestra, o sal dos e-mails e os dados antes do envio.
@@ -25,6 +28,7 @@ import secrets
 import shutil
 import sqlite3
 import sys
+import tempfile
 import threading
 import urllib.error
 import urllib.parse
@@ -38,10 +42,14 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 RAIZ = Path(__file__).resolve().parent.parent
 FONTE = RAIZ / "fonte"
 ITER = 600_000
+ITER_MAX = 10_000_000
 V = 2  # versão do formato cifrado
 INATIVIDADE_MIN = 30  # sem uso por este tempo, a sessão fecha
 GITHUB_API = "https://api.github.com"
 GITHUB_RAW = "https://raw.githubusercontent.com"
+# O texto e o autor de cada commit são públicos: nada de e-mail, pessoa, RC ou pedido (o GitHub usaria o dono do token).
+MSG = "Atualiza dados"
+AUTOR = {"name": "App Compras", "email": "app@example.com"}
 CAMINHO_DADO = re.compile(r"^(chaves\.json|cadastros\.json\.enc|montagens\.json\.enc|s/\d{4}-\d{2}\.json\.enc|anexos/a_[a-z0-9]+\.enc)$")
 
 
@@ -93,6 +101,8 @@ def embrulhar(k: bytes, senha: str, h: str) -> dict:
 
 
 def abrir(entrada: dict, senha: str, h: str) -> bytes:
+    if not isinstance(entrada.get("iter"), int) or not ITER <= entrada["iter"] <= ITER_MAX:
+        raise ValueError("acesso fora do padrão")
     kek = hashlib.pbkdf2_hmac("sha256", senha.encode(), base64.b64decode(entrada["salt"]), entrada["iter"], 32)
     return decifrar(kek, {"v": V, "iv": entrada["iv"], "ct": entrada["w"]}, aad_chave(h))
 
@@ -309,11 +319,6 @@ def migrar(a):
 
 
 # ------------------------------------------------------------------ construir
-def _origem(url: str) -> str:
-    u = urllib.parse.urlparse(url)
-    return f"{u.scheme}://{u.netloc}"
-
-
 def _sha(txt: str) -> str:
     return "'sha256-" + b64(hashlib.sha256(txt.encode()).digest()) + "'"
 
@@ -324,7 +329,7 @@ def _token_da_pagina(k: bytes, saida: Path) -> str:
         marca = '<script id="pacote" type="application/json">'
         ini = atual.index(marca) + len(marca)
         return decifrar_json(k, json.loads(atual[ini:atual.index("</script>", ini)]), AAD_PACOTE)["config"]["token"]
-    except (ValueError, KeyError, OSError):
+    except Exception:  # noqa: BLE001 (página de outra chave mestra, ou que não existe)
         return ""
 
 
@@ -340,8 +345,6 @@ def construir(a):
     js = "\n".join((FONTE / f).read_text(encoding="utf-8") for f in ("armazenamento.js", "regras.js", "planilhas.js", "app.js", "importacoes.js", "inicio.js"))
     pacote = cifrar_json(k, {"js": js, "config": {"token": token}}, AAD_PACOTE)
     publico = {"repo": a.repo, "ramo": a.ramo, "api": a.api, "raw": a.raw, "sal": sal, "inatividade": INATIVIDADE_MIN}
-    arq_chaves = pasta / "dados" / "chaves.json"
-    chaves = json.loads(arq_chaves.read_text(encoding="utf-8")) if arq_chaves.exists() else {}
 
     def seguro(txt: str) -> str:
         return txt.replace("</", "<\\/")
@@ -350,16 +353,18 @@ def construir(a):
     for marca, valor in (("/*CSS*/", (FONTE / "app.css").read_text(encoding="utf-8")),
                          ("/*CRIPTO*/", (FONTE / "cripto.js").read_text(encoding="utf-8")),
                          ("/*CONFIG*/", seguro(json.dumps(publico))),
-                         ("/*PACOTE*/", json.dumps(pacote)),
-                         ("/*CHAVES*/", seguro(json.dumps(chaves)))):
+                         ("/*PACOTE*/", json.dumps(pacote))):
         assert html.count(marca) == 1, marca
         assert "</script" not in valor.lower() and "</style" not in valor.lower(), marca
         html = html.replace(marca, valor)
 
-    # Política de segurança: só rodam os scripts desta página (conferidos por hash), só conversa com o GitHub,
+    # Política de segurança: só rodam os scripts desta página (conferidos por hash), só conversa com o repositório de
+    # dados (e não com o GitHub inteiro: com outro token, um código injetado poderia mandar dados para outro repositório),
     # nada de formulários enviados para fora, nada de plugins ou molduras.
     scripts = re.findall(r"<script>(.*?)</script>", html, re.S)
-    conexoes = " ".join(sorted({_origem(a.api), _origem(a.raw)}))
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", a.repo):
+        sys.exit("--repo deve ser dono/nome.")
+    conexoes = f"{a.api}/repos/{a.repo}/ {a.raw}/{a.repo}/"
     csp = ("default-src 'none'; "
            f"script-src {' '.join(_sha(s) for s in [*scripts, js])}; "
            "style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
@@ -370,6 +375,50 @@ def construir(a):
 
 
 # ------------------------------------------------------------------ conferir
+def _conferir_pagina(html: str, k: bytes, pasta: Path) -> list[str]:
+    """A página publicada: política de segurança certa e nenhum segredo, e-mail ou trecho do app aberto."""
+    ruins = []
+    m = re.search(r'<meta http-equiv="Content-Security-Policy" content="([^"]+)">', html)
+    if not m:
+        return ["página sem política de segurança (CSP)"]
+    csp = {x.split()[0]: x.split()[1:] for x in m.group(1).split(";") if x.strip()}
+    if csp.get("default-src") != ["'none'"]:
+        ruins.append("CSP: default-src deveria ser 'none'")
+    if any(not x.startswith("'sha256-") for x in csp.get("script-src", ["?"])):
+        ruins.append("CSP: script-src aceita algo além dos hashes desta página")
+    if html.index(m.group(0)) > html.index("<script"):
+        ruins.append("CSP: vem depois de um script")
+    for s in re.findall(r"<script>(.*?)</script>", html, re.S):
+        if _sha(s) not in csp.get("script-src", []):
+            ruins.append("CSP: há um script na página sem hash")
+    if any(len(urllib.parse.urlparse(x).path.strip("/").split("/")) < 2 or not x.endswith("/") for x in csp.get("connect-src", ["?"])):
+        ruins.append("CSP: connect-src não está preso ao repositório de dados")
+    if re.search(r"github_pat_|gh[pousr]_[A-Za-z0-9]{20}", html):
+        ruins.append("há um token do GitHub aberto na página!")
+    try:
+        marca = '<script id="pacote" type="application/json">'
+        ini = html.index(marca) + len(marca)
+        conf = decifrar_json(k, json.loads(html[ini:html.index("</script>", ini)]), AAD_PACOTE)["config"]
+        if conf["token"] in html:
+            ruins.append("o token aparece aberto na página!")
+    except Exception:  # noqa: BLE001
+        ruins.append("o pacote da página não abre com a chave mestra atual (reconstrua a página)")
+    if re.search(r'"w":\s*"', html):
+        ruins.append("a página leva uma cópia das senhas embrulhadas")
+    for palavra in ("Dados.todas", "PAGINAS", 'token":'):
+        if palavra in html:
+            ruins.append(f"trecho do app aparece aberto na página: {palavra}")
+    arq = pasta / "dados" / "cadastros.json.enc"
+    if arq.exists():
+        try:
+            cad = decifrar_json(k, json.loads(arq.read_text(encoding="utf-8")), aad_arquivo("cadastros.json.enc"))
+            if any(u.get("email") and u["email"] in html for u in cad["usuarios"]):
+                ruins.append("há e-mail de usuário aberto na página")
+        except Exception:  # noqa: BLE001
+            ruins.append("não consegui abrir os cadastros locais para procurar e-mails na página")
+    return ruins
+
+
 def conferir(a):
     """Lê tudo o que iria para o GitHub e confirma: só texto cifrado, que abre com a chave certa no lugar certo."""
     pasta = Path(a.pasta).resolve()
@@ -388,7 +437,7 @@ def conferir(a):
             obj = json.loads(p.read_text(encoding="utf-8"))
             if caminho == "chaves.json":
                 for h, e in obj.items():
-                    if set(e) != {"salt", "iter", "iv", "w"} or e["iter"] < ITER or not re.fullmatch(r"[0-9a-f]{64}", h):
+                    if set(e) != {"salt", "iter", "iv", "w"} or not isinstance(e["iter"], int) or not ITER <= e["iter"] <= ITER_MAX or not re.fullmatch(r"[0-9a-f]{64}", h):
                         problemas.append(f"{raiz.name}/chaves.json: entrada fora do padrão")
                 continue
             try:
@@ -400,14 +449,7 @@ def conferir(a):
                 problemas.append(f"tem campos abertos além do texto cifrado: {raiz.name}/{caminho}")
     pagina = Path(a.pagina).resolve() if a.pagina else None
     if pagina and pagina.exists():
-        html = pagina.read_text(encoding="utf-8")
-        if "Content-Security-Policy" not in html:
-            problemas.append("página sem política de segurança (CSP)")
-        if os.environ.get("COMPRAS_TOKEN") and os.environ["COMPRAS_TOKEN"] in html:
-            problemas.append("o token aparece aberto na página!")
-        for palavra in ("Dados.todas", "PAGINAS", "token\":"):
-            if palavra in html:
-                problemas.append(f"trecho do app aparece aberto na página: {palavra}")
+        problemas += _conferir_pagina(pagina.read_text(encoding="utf-8"), k, pasta)
     if problemas:
         print("PROBLEMAS:\n  " + "\n  ".join(problemas))
         sys.exit(1)
@@ -452,7 +494,7 @@ def enviar(a):
     if st != 201:
         sys.exit(f"Falha ao montar a árvore: {st} {t}")
     pais = [ref["object"]["sha"]] if isinstance(ref, dict) and ref.get("object") else []
-    st, c = _gh("POST", f"{base}/git/commits", token, {"message": "Dados (cifrados)", "tree": t["sha"], "parents": pais})
+    st, c = _gh("POST", f"{base}/git/commits", token, {"message": MSG, "tree": t["sha"], "parents": pais, "author": AUTOR, "committer": AUTOR})
     if st != 201:
         sys.exit(f"Falha ao criar o commit: {st} {c}")
     if pais:  # avança o ramo sem reescrever o histórico (funciona com a regra que bloqueia force push)
@@ -472,8 +514,8 @@ def _ler_arquivo_gh(base, caminho, ramo, token):
     return json.loads(base64.b64decode(r["content"])), r["sha"]
 
 
-def _gravar_arquivo_gh(base, caminho, ramo, token, obj, sha, msg):
-    corpo = {"message": msg, "branch": ramo, "sha": sha,
+def _gravar_arquivo_gh(base, caminho, ramo, token, obj, sha):
+    corpo = {"message": MSG, "author": AUTOR, "committer": AUTOR, "branch": ramo, "sha": sha,
              "content": base64.b64encode(json.dumps(obj, separators=(",", ":")).encode()).decode()}
     st, r = _gh("PUT", f"{base}/contents/{caminho}", token, corpo)
     if st not in (200, 201):
@@ -525,11 +567,11 @@ def acesso(a):
     h = email_hash(email, sal)
     chaves[h] = embrulhar(k, senha, h)
     # primeiro as chaves: se o segundo passo falhar, rodar de novo só refaz
-    _gravar_arquivo_gh(base, "chaves.json", a.ramo, token, chaves, sha_ch, f"Acesso: {u['id']}")
+    _gravar_arquivo_gh(base, "chaves.json", a.ramo, token, chaves, sha_ch)
     _gravar_arquivo_gh(base, "cadastros.json.enc", a.ramo, token,
-                       cifrar_json(k, cad, aad_arquivo("cadastros.json.enc")), sha_cad, f"Acesso: {u['id']}")
+                       cifrar_json(k, cad, aad_arquivo("cadastros.json.enc")), sha_cad)
 
-    # cópia local em dia (a página leva uma cópia das chaves para quando a rede bloquear o GitHub)
+    # cópia local em dia, para 'conferir'
     dados = pasta / "dados"
     if dados.exists():
         (dados / "chaves.json").write_text(json.dumps(chaves, indent=1), encoding="utf-8")
@@ -539,6 +581,97 @@ def acesso(a):
     print(f"E-mail:          {email}")
     print(f"Senha provisória (copie só os caracteres, sem espaços; é trocada no primeiro acesso):")
     print(senha)
+
+
+# ------------------------------------------------------------------ trocar-chave (revogação de verdade)
+def _chaves_antigas(pasta: Path) -> list[bytes]:
+    return [base64.b64decode(p.read_text().strip()) for p in sorted((pasta / "chaves-antigas").glob("*.txt"), reverse=True)]
+
+
+def trocar_chave(a):
+    """Tirar o acesso impede o login, mas quem já entrou pode ter guardado a chave mestra, e as versões antigas de
+    chaves.json continuam no histórico público. Este comando cria outra chave mestra, recifra todos os arquivos com ela
+    numa gravação só e dá senha provisória nova a quem tem acesso. O que já foi publicado com a chave antiga continua
+    legível para quem a guardou; o que vier depois, não."""
+    token = os.environ.get("COMPRAS_TOKEN", "").strip()
+    if not token:
+        sys.exit("Defina a variável de ambiente COMPRAS_TOKEN.")
+    pasta = Path(a.pasta).resolve()
+    velha, sal = chave_mestra(pasta)
+    base = f"{a.api}/repos/{a.repo}"
+    st, ref = _gh("GET", f"{base}/git/ref/heads/{a.ramo}", token)
+    if st != 200:
+        sys.exit(f"Não achei o ramo '{a.ramo}' em {a.repo}: {st} {ref}")
+    pai = ref["object"]["sha"]
+    st, arv = _gh("GET", f"{base}/git/trees/{pai}?recursive=1", token)
+    if st != 200 or arv.get("truncated"):
+        sys.exit(f"Não consegui listar os arquivos: {st}")
+    nova = secrets.token_bytes(32)
+    novos: dict[str, bytes] = {}
+    cad = None
+    caminhos = [x for x in arv["tree"] if x["type"] == "blob" and CAMINHO_DADO.match(x["path"]) and x["path"] != "chaves.json"]
+    for x in caminhos:
+        st, b = _gh("GET", f"{base}/git/blobs/{x['sha']}", token)
+        if st != 200:
+            sys.exit(f"Não consegui ler {x['path']}: {st}. Nada foi mudado.")
+        aad = aad_arquivo(x["path"])
+        try:
+            claro = decifrar(velha, json.loads(base64.b64decode(b["content"])), aad)
+        except Exception:  # noqa: BLE001
+            sys.exit(f"{x['path']} não abre com a chave mestra atual. Nada foi mudado; rode 'auditoria' para ver desde quando.")
+        if x["path"] == "cadastros.json.enc":
+            cad = json.loads(gzip.decompress(claro))
+            continue
+        novos[x["path"]] = json.dumps(cifrar(nova, claro, aad), separators=(",", ":")).encode()
+    if cad is None:
+        sys.exit("O repositório de dados não tem cadastros.json.enc. Nada foi mudado.")
+    acessos, chaves = [], {}
+    for u in cad["usuarios"]:
+        if u.get("ativo") and u.get("email"):
+            senha, h = senha_aleatoria(), email_hash(u["email"], sal)
+            chaves[h] = embrulhar(nova, senha, h)
+            u["trocar"] = True
+            acessos.append((u, senha))
+    if not any(u.get("papel") == "admin" for u, _ in acessos):
+        sys.exit("Nenhum administrador com acesso ativo: ninguém conseguiria administrar depois. Nada foi mudado.")
+    novos["cadastros.json.enc"] = json.dumps(cifrar_json(nova, cad, aad_arquivo("cadastros.json.enc")), separators=(",", ":")).encode()
+    novos["chaves.json"] = json.dumps(chaves, indent=1).encode()
+
+    # a chave nova é guardada antes de ir para o GitHub: se algo falhar no meio, ela não se perde
+    arq = pasta / "chave-mestra.txt"
+    pendente = pasta / "chave-mestra.nova.txt"
+    pendente.write_text(b64(nova))
+    arvore = []
+    for caminho, dado in sorted(novos.items()):
+        st, b = _gh("POST", f"{base}/git/blobs", token, {"content": b64(dado), "encoding": "base64"})
+        if st != 201:
+            sys.exit(f"Falha ao enviar {caminho}: {st}. O ramo não mudou.")
+        arvore.append({"path": caminho, "mode": "100644", "type": "blob", "sha": b["sha"]})
+    st, t = _gh("POST", f"{base}/git/trees", token, {"tree": arvore})
+    if st != 201:
+        sys.exit(f"Falha ao montar a árvore: {st}. O ramo não mudou.")
+    st, c = _gh("POST", f"{base}/git/commits", token, {"message": MSG, "tree": t["sha"], "parents": [pai], "author": AUTOR, "committer": AUTOR})
+    if st != 201:
+        sys.exit(f"Falha ao criar o commit: {st}. O ramo não mudou.")
+    st, r = _gh("PATCH", f"{base}/git/refs/heads/{a.ramo}", token, {"sha": c["sha"], "force": False})
+    if st != 200:
+        sys.exit(f"Alguém gravou enquanto a troca rodava, ou o GitHub recusou ({st}). O ramo não mudou; rode de novo.")
+
+    antigas = pasta / "chaves-antigas"  # a auditoria precisa delas para ler o histórico
+    antigas.mkdir(exist_ok=True)
+    arq.replace(antigas / f"{len(list(antigas.glob('*.txt'))) + 1:03d}.txt")
+    pendente.replace(arq)
+    dados = pasta / "dados"
+    if dados.exists():
+        shutil.rmtree(dados)
+    for caminho, dado in novos.items():
+        destino = dados / caminho
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        destino.write_bytes(dado)
+    print(f"\nChave mestra trocada: {len(novos)} arquivos recifrados. Senhas provisórias (não são mostradas de novo):")
+    for u, senha in acessos:
+        print(f"  {u['email']}: {senha}")
+    print("\nFalta reconstruir e publicar a página: até lá ninguém consegue entrar.")
 
 
 # ------------------------------------------------------------------ valores-demo (valor do pedido nas solicitações fictícias)
@@ -572,8 +705,7 @@ def valores_demo(a):
                 s.update(v)
                 mudou += 1
         if mudou:
-            _gravar_arquivo_gh(base, caminho, a.ramo, token, cifrar_json(k, lista, aad_arquivo(caminho)), sha,
-                               "Valores de pedido fictícios")
+            _gravar_arquivo_gh(base, caminho, a.ramo, token, cifrar_json(k, lista, aad_arquivo(caminho)), sha)
             total += mudou
         print(f"{caminho}: {mudou} atualizadas")
     print(f"\nPronto: {total} solicitações fictícias ganharam valor de pedido.")
@@ -600,8 +732,10 @@ def auditoria(a):
     O repositório de dados é público e cifrado: a cópia é feita sem token, e a chave mestra local decifra."""
     pasta = Path(a.pasta).resolve()
     k, sal = chave_mestra(pasta)
+    todas_k = [k, *_chaves_antigas(pasta)]  # o histórico de antes de uma troca só abre com a chave da época
     origem = a.origem or f"https://github.com/{a.repo}.git"
-    copia = pasta / "auditoria" / re.sub(r"[^A-Za-z0-9_.-]+", "_", a.repo or Path(origem).name)
+    # numa pasta curta: dentro de .local o caminho pode passar do limite do git no Windows (o conteúdo é público e cifrado)
+    copia = Path(tempfile.gettempdir()) / "compras-auditoria" / re.sub(r"[^A-Za-z0-9_.-]+", "_", a.repo or Path(origem).name)
     if (copia / ".git").exists():
         _git(copia, "fetch", "--quiet", "origin", f"+refs/heads/{a.ramo}:refs/remotes/origin/{a.ramo}")
     else:
@@ -619,8 +753,17 @@ def auditoria(a):
                 return None  # o arquivo ainda não existia nesta gravação
             sys.exit(f"git show falhou em {caminho}: {erro.strip()}")
         obj = json.loads(r.stdout)
-        return decifrar_json(k, obj, aad_arquivo(caminho)) if caminho.endswith(".enc") else obj
+        if not caminho.endswith(".enc"):
+            return obj
+        for i, kk in enumerate(todas_k):
+            try:
+                return decifrar_json(kk, obj, aad_arquivo(caminho))
+            except Exception:  # noqa: BLE001
+                if i == len(todas_k) - 1:
+                    raise
+        return None
 
+    vistos = defaultdict(list)  # caminho -> identificadores das versões anteriores
     anterior = {}  # caminho -> dado na versão anterior
     nomes = {}     # email_hash -> "nome <email>"
     achados = []
@@ -644,6 +787,13 @@ def auditoria(a):
             except Exception:  # noqa: BLE001
                 achar(quando, msg, f"{caminho}: conteúdo que a chave mestra não abre (forjado ou corrompido)")
                 continue
+            # cada gravação usa um IV novo, então o app nunca repete um arquivo byte a byte: se repetiu, alguém pegou
+            # uma versão antiga (que é autêntica e abre normalmente) e a colocou de volta
+            blob = _git(copia, "rev-parse", f"{sha}:{caminho}").strip() if novo is not None else None
+            if blob and blob in vistos[caminho][:-1]:
+                achar(quando, msg, f"{caminho}: voltou a uma versão antiga, idêntica (dados desfeitos por fora do app)")
+            if blob:
+                vistos[caminho].append(blob)
             velho = anterior.get(caminho)
             anterior[caminho] = novo
             if caminho == "cadastros.json.enc":
@@ -690,9 +840,16 @@ def auditoria(a):
                     if mud and len(h1) <= len(h0):
                         achar(quando, msg, f"{rot}: {', '.join(f'{c} {s0.get(c)!r} -> {s1.get(c)!r}' for c in mud)} sem registro no histórico")
 
+    # acesso que abre a chave mas não é de ninguém ativo: sobra de e-mail trocado ou porta deixada aberta de propósito
+    ativos = {email_hash(u["email"], sal) for u in (anterior.get("cadastros.json.enc") or {}).get("usuarios", [])
+              if isinstance(u, dict) and u.get("email") and u.get("ativo")}
+    for h in (anterior.get("chaves.json") or {}).keys() - ativos:
+        achados.append(f"AGORA  acesso sem pessoa ativa: @@{h}@@ (retire de chaves.json)")
+
     import datetime  # noqa: PLC0415
     # os nomes só são conhecidos depois de ler todos os cadastros (o acesso é gravado antes da pessoa)
     achados = [re.sub(r"@@([0-9a-f]{64})@@", lambda m: nomes.get(m.group(1), f"e-mail desconhecido ({m.group(1)[:10]}…)"), x) for x in achados]
+    (pasta / "auditoria").mkdir(parents=True, exist_ok=True)
     rel = pasta / "auditoria" / f"relatorio-{datetime.date.today().isoformat()}.txt"
     cab = (f"Auditoria de {a.repo or origem}, ramo {a.ramo}: {len(linhas)} gravações"
            f"{f' (achados desde {a.desde})' if a.desde else ''}.\n"
@@ -713,6 +870,8 @@ class GitFalso:
         self.trava = threading.Lock()
         self.blobs: dict[str, bytes] = {}
         self.commits: dict[str, dict[str, str]] = {}
+        self.arvores: dict[str, dict[str, str]] = {}
+        self.pais: dict[str, list[str]] = {}
         if not pasta.exists():
             shutil.copytree(inicial, pasta)
         arvore = {}
@@ -734,6 +893,16 @@ class GitFalso:
     def atual(self, caminho):
         sha = self.commits[self.head].get(caminho)
         return (sha, self.blobs[sha]) if sha else (None, None)
+
+    def avancar(self, sha):
+        """Aponta o ramo para um commit montado pela API de git (usado por 'trocar-chave')."""
+        with self.trava:
+            self.head = sha
+            for caminho, b in self.commits[sha].items():
+                if CAMINHO_DADO.match(caminho):
+                    destino = self.pasta / caminho
+                    destino.parent.mkdir(parents=True, exist_ok=True)
+                    destino.write_bytes(self.blobs[b])
 
     def gravar(self, caminho, dado: bytes, sha_esperado):
         with self.trava:
@@ -777,8 +946,26 @@ def servidor(a):
         def _api(self, metodo):
             u = urllib.parse.urlparse(self.path)
             partes = u.path.split("/")[5:]  # /api/repos/o/r/...
-            if metodo == "PUT" and self.headers.get("Authorization") != f"Bearer {token}":
+            if metodo != "GET" and self.headers.get("Authorization") != f"Bearer {token}":
                 return self._json(401, {"message": "Bad credentials"})
+            if metodo in ("POST", "PATCH"):
+                corpo = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if partes == ["git", "blobs"]:
+                    return self._json(201, {"sha": git._blob(base64.b64decode(corpo["content"]))})
+                if partes == ["git", "trees"]:
+                    sha = secrets.token_hex(20)
+                    git.arvores[sha] = {x["path"]: x["sha"] for x in corpo["tree"]}
+                    return self._json(201, {"sha": sha})
+                if partes == ["git", "commits"]:
+                    sha = git._commit(git.arvores[corpo["tree"]])
+                    git.pais[sha] = corpo["parents"]
+                    return self._json(201, {"sha": sha})
+                if partes[:3] == ["git", "refs", "heads"]:
+                    if git.pais.get(corpo["sha"]) != [git.head]:
+                        return self._json(422, {"message": "Update is not a fast forward"})
+                    git.avancar(corpo["sha"])
+                    return self._json(200, {"object": {"sha": git.head}})
+                return self._json(404, {"message": "Not Found"})
             if partes[:3] == ["git", "ref", "heads"]:
                 etag = f'"{git.head}"'
                 if self.headers.get("If-None-Match") == etag:
@@ -809,6 +996,8 @@ def servidor(a):
                         self.wfile.write(dado)
                         return None
                     return self._json(200, {"sha": sha, "size": len(dado), "content": b64(dado) if len(dado) < 1_000_000 else ""})
+                if not CAMINHO_DADO.match(caminho):  # sem isto, "../" escreveria fora da pasta
+                    return self._json(422, {"message": "caminho fora do padrão"})
                 corpo = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 st, r = git.gravar(caminho, base64.b64decode(corpo["content"]), corpo.get("sha"))
                 return self._json(st, r or {"message": "sha mismatch"})
@@ -833,6 +1022,12 @@ def servidor(a):
 
         def do_PUT(self):  # noqa: N802
             return self._api("PUT")
+
+        def do_POST(self):  # noqa: N802
+            return self._api("POST")
+
+        def do_PATCH(self):  # noqa: N802
+            return self._api("PATCH")
 
     print(f"Servidor de teste em http://localhost:{a.porta}/ (dados em {pasta / 'servidor'})")
     ThreadingHTTPServer(("127.0.0.1", a.porta), H).serve_forever()
@@ -880,6 +1075,12 @@ def main():
     ac.add_argument("--ramo", default="dados")
     ac.add_argument("--api", default=GITHUB_API)
     ac.set_defaults(f=acesso)
+
+    tc = sub.add_parser("trocar-chave", help="troca a chave mestra: recifra os dados e dá senha provisória nova a todos")
+    tc.add_argument("--repo", required=True, help="dono/nome do repositório de DADOS")
+    tc.add_argument("--ramo", default="dados")
+    tc.add_argument("--api", default=GITHUB_API)
+    tc.set_defaults(f=trocar_chave)
 
     vd = sub.add_parser("valores-demo", help="dá valor de pedido às solicitações fictícias que já têm pedido")
     vd.add_argument("--repo", required=True, help="dono/nome do repositório de DADOS")

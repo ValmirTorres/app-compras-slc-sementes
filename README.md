@@ -24,17 +24,22 @@ O próprio GitHub guarda os dados, **criptografados**.
 
 - **Tudo que está no GitHub é texto cifrado.** Sem a senha de alguém com acesso, não dá para ler nada.
 - **Cada arquivo cifrado fica amarrado ao seu caminho.** Trocar um arquivo de lugar ou de nome no repositório faz a leitura falhar, em vez de mostrar dado errado.
-- **A página bloqueia código de fora.** Uma política de segurança (CSP) só deixa rodar o próprio app e só conversa com o GitHub. Links gravados nas solicitações só abrem se forem `http(s)`.
+- **A página bloqueia código de fora.** Uma política de segurança (CSP) só deixa rodar o próprio app e só conversa com o repositório de dados, não com o resto do GitHub. A página também não abre dentro de uma moldura de outro site. Links gravados nas solicitações só abrem se forem `http(s)`.
 - **A sessão expira.** Depois de 30 minutos sem uso, o app sai sozinho. Se o administrador tirar o acesso de alguém, a pessoa é desconectada na próxima sincronização.
 - **Quem entra consegue tecnicamente ler tudo.** A regra "o solicitante só vê as próprias" é da tela, não da criptografia. Um usuário com conhecimento técnico consegue extrair a chave e o token. Dê acesso só a quem é da área.
 - **Senhas fracas podem ser quebradas fora do ar.** Como o `chaves.json` é público, uma senha curta pode ser adivinhada por tentativa. O app exige pelo menos 12 caracteres, sem o próprio e-mail e sem palavras comuns repetidas.
-- **Tirar o acesso de alguém** impede o login, mas a pessoa pode ter guardado a chave. Se sair alguém que não é de confiança, gere um token novo e reconstrua a página (veja "Trocar o token").
+- **Tirar o acesso de alguém** impede o login, mas a pessoa pode ter guardado a chave, e as versões antigas de `chaves.json` continuam no histórico público. Se sair alguém que não é de confiança, ou se uma senha vazar, **troque a chave mestra** (veja "Trocar a chave mestra").
+- **A página não leva cópia das senhas embrulhadas.** Elas são lidas na hora, então senha trocada e acesso retirado valem já no próximo login.
+- **Os commits do repositório de dados não dizem nada.** O texto é sempre "Atualiza dados" e o autor é "App Compras": número de RC, de pedido, pessoa e e-mail do dono do token não aparecem. O que continua visível é a hora de cada gravação e o tamanho dos arquivos.
+- **A regra é conferida de novo na hora de gravar**, sobre a versão mais nova. Se alguém criou a RC enquanto a tela estava aberta, a gravação é recusada e a tela se atualiza.
 
 - **Cada ação confere o perfil.** Além de a tela esconder o que cada perfil não pode fazer, a própria ação (lançar pedido, mudar perfil, dar acesso, cancelar, receber, avaliar…) recusa quem não tem permissão, mesmo chamada pelo console ou por formulário montado à mão.
 - **Dados fora do formato são ignorados na tela.** Quem tem o token poderia gravar dados forjados direto no GitHub (um id com HTML, uma quantidade negativa, um perfil inventado). O app descarta ou neutraliza esses valores antes de mostrar.
 - **Limites de bom senso:** quantidade maior que zero e até 1 milhão, preço e valor de pedido positivos e dentro de um teto; linhas de devolução ou estorno no relatório do SAP não entram na conta.
-- **Anexos que rodam programas são recusados** (.exe, .bat, .js, .ps1, planilhas e documentos com macro, entre outros).
-- **A exportação para Excel não leva fórmulas.** Texto que começa com `=`, `+`, `-` ou `@` sai como texto.
+- **Só entram anexos de tipos conhecidos:** PDF, imagem, .docx, .xlsx, .pptx, .odt, .ods, .csv, .txt, .rtf, e-mail (.msg, .eml) e desenho (.dwg, .dxf). Formatos antigos do Office (.doc, .xls), que podem ter macro, e compactados (.zip) ficam de fora.
+- **A exportação para Excel e a cópia para o SAP não levam fórmulas.** Texto que começa com `=`, `+`, `-` ou `@` é neutralizado, e tabulações dentro de um campo não empurram as colunas.
+- **Trocar a senha pede a senha atual**, para que uma tela deixada aberta não vire acesso permanente.
+- **Use uma conta do GitHub só para o app, se puder.** Todas as páginas de uma mesma conta (`conta.github.io/...`) dividem a mesma origem no navegador, e uma delas comprometida alcança as outras.
 
 ### Auditoria
 
@@ -44,7 +49,7 @@ O ramo de dados não pode ser reescrito (a regra do repositório bloqueia force 
 python -E -P ferramentas\compras.py auditoria --repo DONO/app-compras-dados --desde 2026-12-01
 ```
 
-O relatório lista pessoas novas, mudanças de perfil, acessos criados ou removidos, senhas trocadas, solicitações apagadas, histórico apagado e campos importantes (quantidade, preço, pedido, valor, nota…) alterados sem registro no histórico da solicitação, que é o sinal de edição feita com o token fora do app. Ele fica em `.local/auditoria/`.
+O relatório lista pessoas novas, mudanças de perfil, acessos criados ou removidos, senhas trocadas, solicitações apagadas, histórico apagado e campos importantes (quantidade, preço, pedido, valor, nota…) alterados sem registro no histórico da solicitação, que é o sinal de edição feita com o token fora do app. Também aponta arquivo que voltou a uma versão antiga e acesso que abre a chave sem ser de uma pessoa ativa. Ele fica em `.local/auditoria/`.
 
 ## Primeira publicação
 
@@ -55,7 +60,7 @@ Pré-requisitos: Python 3.11+ com `pip install cryptography`, e Git.
    - o de dados, por exemplo `app-compras-dados`. Marque **Add a README**, porque ele não pode nascer vazio.
 2. **Proteja o repositório de dados.** Em *Settings → Rules → Rulesets → New branch ruleset*:
    - Target: *All branches*.
-   - Marque **Restrict deletions** e **Block force pushes**.
+   - Marque **Restrict creations**, **Restrict deletions** e **Block force pushes**. No Restrict creations, crie antes o ramo `dados` (o primeiro envio faz isso) e só então marque.
    - Não coloque ninguém em *Bypass list*.
 
    Assim, nem o token consegue apagar o histórico.
@@ -74,13 +79,11 @@ Pré-requisitos: Python 3.11+ com `pip install cryptography`, e Git.
    python ferramentas\compras.py migrar --db ..\controle-rc\instance\controle_rc.db --admin-email SEU.EMAIL@empresa --admin-nome "Seu Nome"
    ```
    O comando mostra a sua **senha provisória** uma única vez. No primeiro acesso você cria a sua.
-5. **Envie os dados e gere a página.** O token fica só nesta janela do terminal:
+5. **Envie os dados e publique a página.** O script pede o token sem mostrá-lo. Não escreva o token direto num comando: o PowerShell guarda os comandos digitados num arquivo de histórico.
    ```powershell
-   $env:COMPRAS_TOKEN = "cole_o_token_aqui"
-   python ferramentas\compras.py enviar --repo DONO/app-compras-dados
-   python ferramentas\compras.py construir --repo DONO/app-compras-dados
+   powershell -ExecutionPolicy Bypass -File .\ferramentas\publicar.ps1 -RepoDados DONO/app-compras-dados -RepoSite DONO/app-compras-slc-sementes
    ```
-6. **Publique o site.** Faça commit e push do `index.html`. Depois, em *Settings → Pages* do repositório do site, escolha *Deploy from a branch*, `main`, pasta `/ (root)`.
+6. **Ative o site.** em *Settings → Pages* do repositório do site, escolha *Deploy from a branch*, `main`, pasta `/ (root)`.
 7. Entre no endereço do Pages com o seu e-mail e a senha provisória. Em **Pessoas e acessos**, dê acesso aos outros.
 
 ## Logins pelo terminal
@@ -133,10 +136,19 @@ Depois faça commit e push do `index.html`. Se `COMPRAS_TOKEN` não estiver defi
 
 ## Trocar o token
 
-Quando o token vencer, ou se precisar cortar alguém:
+Quando o token vencer:
 1. Gere um token novo (passo 3) e apague o antigo no GitHub.
-2. Rode `construir` com `$env:COMPRAS_TOKEN` definido.
-3. Publique o `index.html`.
+2. Rode `.\ferramentas\publicar.ps1 -RepoDados … -RepoSite … -SoPagina`, que pede o token novo e publica a página.
+
+## Trocar a chave mestra
+
+Use quando sair alguém em quem não se confia mais, ou se a chave, uma senha ou o token vazar. Gere antes um token novo e apague o antigo.
+```powershell
+powershell -ExecutionPolicy Bypass -File .\ferramentas\trocar-chave.ps1 -RepoDados DONO/app-compras-dados -RepoSite DONO/app-compras-slc-sementes
+```
+Todos os arquivos são cifrados com uma chave nova numa gravação só, cada pessoa com acesso ganha uma senha provisória (mostrada uma vez) e a página é publicada de novo. As chaves anteriores ficam em `.local/chaves-antigas/`, porque a auditoria precisa delas para ler o histórico.
+
+O que foi publicado antes continua legível para quem guardou a chave antiga. Se isso for um problema, comece com um repositório de dados novo e apague o antigo.
 
 ## Testar localmente, sem internet
 
@@ -197,5 +209,5 @@ Para facilitar o dia a dia:
 - `fonte/importacoes.js`: importação de itens e do relatório de pedidos do SAP; estimado x pedido.
 - `fonte/inicio.js`: inicia o app depois que todo o código foi carregado.
 - `fonte/app.css`: identidade visual SLC Sementes, com tema claro e escuro.
-- `ferramentas/compras.py`: migração, base fictícia, construção, envio, conferência e servidor de teste.
+- `ferramentas/compras.py`: migração, base fictícia, construção, envio, acessos, troca da chave, auditoria, conferência e servidor de teste.
 - `ferramentas/demo.py`: gerador da base fictícia.

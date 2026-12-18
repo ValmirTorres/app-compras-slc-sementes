@@ -10,6 +10,8 @@ const Cripto = (() => {
   const te = new TextEncoder();
   const td = new TextDecoder();
   const ITER = 600000;
+  const ITER_MAX = 10000000; // o número de iterações vem de um arquivo público: fora da faixa, é recusado
+  const MAX_ABERTO = 200 * 1024 * 1024; // conteúdo descomprimido (barra "bomba" de compressão)
   const V = 2;
 
   const b64 = {
@@ -49,8 +51,22 @@ const Cripto = (() => {
   // a chave mestra vira um objeto não exportável: o código do app não consegue lê-la de volta
   const chave = (raw) => crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
 
-  async function fluxo(u8, transf) {
-    return new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(transf)).arrayBuffer());
+  /** Passa os bytes por um (des)compressor, parando se a saída passar de `max`. */
+  async function fluxo(u8, transf, max = MAX_ABERTO) {
+    const leitor = new Blob([u8]).stream().pipeThrough(transf).getReader();
+    const partes = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await leitor.read();
+      if (done) break;
+      total += value.length;
+      if (total > max) { leitor.cancel().catch(() => {}); throw new Error('Arquivo grande demais depois de descompactado.'); }
+      partes.push(value);
+    }
+    const out = new Uint8Array(total);
+    let i = 0;
+    for (const p of partes) { out.set(p, i); i += p.length; }
+    return out;
   }
   const gz = (u8) => fluxo(u8, new CompressionStream('gzip'));
   const gunz = (u8) => fluxo(u8, new DecompressionStream('gzip'));
@@ -72,7 +88,9 @@ const Cripto = (() => {
 
   /** Abre a chave mestra com a senha da pessoa. Lança erro se a senha estiver errada. */
   async function abrir(entrada, senha, h) {
-    const k = await kek(senha, b64.de(entrada.salt), entrada.iter || ITER);
+    const { iter } = entrada;
+    if (!Number.isInteger(iter) || iter < ITER || iter > ITER_MAX) throw new Error('Acesso fora do padrão.');
+    const k = await kek(senha, b64.de(entrada.salt), iter);
     return decifrar(k, { v: V, iv: entrada.iv, ct: entrada.w }, aad.chave(h));
   }
   /** Embrulha a chave mestra com uma senha (para dar acesso ou trocar senha). */
@@ -82,11 +100,16 @@ const Cripto = (() => {
     return { salt: b64.para(salt), iter: ITER, iv: c.iv, w: c.ct };
   }
 
+  /** Identificador imprevisível (não revela a hora nem dá para adivinhar o próximo). */
+  function aleatorio(n, letras = 'abcdefghijklmnopqrstuvwxyz0123456789') {
+    const r = new Uint32Array(n);
+    crypto.getRandomValues(r);
+    return [...r].map((x) => letras[x % letras.length]).join('');
+  }
+
   function senhaAleatoria() {
     const letras = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-    const r = new Uint32Array(16);
-    crypto.getRandomValues(r);
-    const s = [...r].map((n) => letras[n % letras.length]).join('');
+    const s = aleatorio(16, letras);
     return `${s.slice(0, 4)}-${s.slice(4, 8)}-${s.slice(8, 12)}-${s.slice(12)}`;
   }
 
@@ -107,6 +130,6 @@ const Cripto = (() => {
     return null;
   }
 
-  return { V, b64, te, td, sha256hex, emailHash, aad, chave, gz, gunz, cifrar, decifrar, cifrarJSON, decifrarJSON, abrir,
-    embrulhar, senhaAleatoria, problemaSenha, ITER };
+  return { V, b64, te, td, sha256hex, emailHash, aad, chave, gz, gunz, fluxo, cifrar, decifrar, cifrarJSON, decifrarJSON, abrir,
+    embrulhar, aleatorio, senhaAleatoria, problemaSenha, ITER };
 })();

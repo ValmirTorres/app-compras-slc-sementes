@@ -35,7 +35,7 @@ const qtdTexto = (s) => `${numero(s.qtd)} ${s.un}${s.emb ? ` de ${s.emb}` : ''}`
 const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
 
 const App = { usuario: null, real: null, rawK: null, cfg: null, flash: [], sujo: false, pendente: false };
-const PAPEIS = { solicitante: 'Solicitante', suprimentos: 'Comprador', admin: 'Administrador' };
+const PAPEIS = dic({ solicitante: 'Solicitante', suprimentos: 'Comprador', admin: 'Administrador' });
 /** Administrador pode ver o app como comprador ou como solicitante (só muda a tela, continua sendo ele). */
 function definirUsuario(u) {
   App.real = u;
@@ -122,8 +122,8 @@ const ICONE = {
   cadastros: '<path d="M4 6h16M4 12h16M4 18h10"/>',
 };
 const icone = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONE[k]}</svg>`;
-const TITULO_PAG = { compras: 'Compras', painel: 'Painel', historico: 'Histórico', minhas: 'Minhas solicitações', nova: 'Nova solicitação',
-  s: 'Solicitação', editar: 'Editar solicitação', montagem: 'Montar RC', senha: 'Trocar senha', admin: 'Administração' };
+const TITULO_PAG = dic({ compras: 'Compras', painel: 'Painel', historico: 'Histórico', minhas: 'Minhas solicitações', nova: 'Nova solicitação',
+  s: 'Solicitação', editar: 'Editar solicitação', montagem: 'Montar RC', senha: 'Trocar senha', admin: 'Administração' });
 
 const chipStatus = (s) => { const st = R.status(s); return `<span class="chip st-${st}">${R.NOME[st]}</span>`; };
 const chipPrazo = (s) => { const p = R.prazo(s); return `<span class="pz pz-${p.situacao}">${p.texto}</span>`; };
@@ -198,7 +198,7 @@ function atualizarSync() {
 }
 
 // ------------------------------------------------------------------ render
-const PAGINAS = {};
+const PAGINAS = dic(); // o nome da página vem do endereço
 function render() {
   const { partes, q } = rota();
   if (!App.usuario) return;
@@ -629,14 +629,14 @@ PAGINAS.s = ([sid]) => {
 };
 
 // ------------------------------------------------------------------ compras (comprador)
-const ABAS = {
+const ABAS = dic({
   montar: ['Montar RC', 'Linhas que ainda precisam de RC, da mais urgente para a menos. Junte as do mesmo destino numa RC só.'],
   suprimentos: ['Com Suprimentos', 'Linhas que já têm RC e esperam o pedido do Suprimentos. Importe o relatório de pedidos do SAP ou lance o número do pedido.'],
   entrega: ['Entrega', 'Pedidos emitidos, esperando a entrega. Mantenha a previsão em dia; o solicitante confirma quando chegar.'],
   devolvidas: ['Devolvidas', 'Com o solicitante para ajuste.'],
-};
-const NOME_URG = { atrasada: 'Atrasada', critica: 'Prazo curto', apertada: 'Apertada', ok: 'Com folga' };
-const FOCOS = { sla_rc: 1, sla_pedido: 1, prev_vencida: 1, justificar: 1, problemas: 1 };
+});
+const NOME_URG = dic({ atrasada: 'Atrasada', critica: 'Prazo curto', apertada: 'Apertada', ok: 'Com folga' });
+const FOCOS = dic({ sla_rc: 1, sla_pedido: 1, prev_vencida: 1, justificar: 1, problemas: 1 });
 const noFoco = (s, f) => (f === 'sla_rc' ? R.rcNoSla(cad(), s) === false
   : f === 'sla_pedido' ? !!(s.rc && !s.oc && s.data_rc && R.dias(s.data_rc, R.hoje()) > R.param(cad(), 'sla_pedido_dias'))
   : f === 'prev_vencida' ? !!(s.oc && s.prev && !s.rec && s.prev < R.hoje())
@@ -646,10 +646,12 @@ function filtrar(lista, q) {
   return lista.filter((s) => (!q.dep || s.dep === q.dep) && (!q.centro || s.centro === q.centro) && (!b || textoBusca(s).includes(b))
     && (!q.origem || (s.origem || 'app') === q.origem));
 }
-const limpo = (v) => String(v ?? '').replace(/[\t\r\n]+/g, ' ').trim();
-const sapLinha = (s, item) => [item, limpo(s.titulo).slice(0, 40), numero(s.qtd), s.un, s.centro, s.cobrar || s.centro, R.dia(s.precisa).split('-').reverse().join('.'),
-  s.sap || '', limpo([s.emb && `Embalagem com ${s.emb}`, s.forn_sug && `Fornecedor sugerido: ${s.forn_sug}`, s.para && `Para: ${s.para}`].filter(Boolean).join('; ')),
-  nomeDe(s.por), s.cod].filter((x) => x !== undefined).join('\t');
+// Vai para a área de transferência e é colado no SAP ou no Excel: uma tabulação no meio empurraria as colunas
+// (quantidade no lugar do centro de custo) e um texto que começa com = + - @ viraria fórmula.
+const limpo = (v) => String(v ?? '').replace(/[\t\r\n\v\f\u0085\u2028\u2029]+/g, ' ').replace(/^[\s=+\-@]+/, '').trim();
+const sapLinha = (s, item) => [item, limpo(s.titulo).slice(0, 40), numero(s.qtd), limpo(s.un), limpo(s.centro), limpo(s.cobrar || s.centro), R.dia(s.precisa).split('-').reverse().join('.'),
+  limpo(s.sap), limpo([s.emb && `Embalagem com ${s.emb}`, s.forn_sug && `Fornecedor sugerido: ${s.forn_sug}`, s.para && `Para: ${s.para}`].filter(Boolean).join('; ')),
+  limpo(nomeDe(s.por)), limpo(s.cod)].filter((x) => x !== undefined).join('\t');
 const SAP_CAB = ['Texto breve', 'Quantidade', 'UM', 'Centro', 'Centro de custo', 'Data de remessa', 'Material', 'Observação', 'Requisitante', 'Solicitação'];
 
 function itemCel(s) {
@@ -895,7 +897,7 @@ PAGINAS.montagem = ([mid]) => {
   return `<a class="back" href="#/compras">← Compras</a>
   <div class="head"><div><span class="kicker">RC em montagem</span><h1>${esc(m.centro ? rotuloCentro(m.centro) : 'Destinos variados')}${m.cat ? ` · ${esc(m.cat)}` : ''}</h1>
     <p class="sub"><b>${linhas.length}</b> ${linhas.length === 1 ? 'linha' : 'linhas'} de <b>${np}</b> ${np === 1 ? 'pessoa' : 'pessoas'} · montada por ${esc(nomeDe(m.por))} em ${dataCurta(m.criado)}</p>
-    ${centros.length > 1 || cats.length > 1 ? `<p class="warnline">Atenção: esta RC mistura ${centros.length > 1 ? `destinos (${centros.join(', ')})` : ''}${centros.length > 1 && cats.length > 1 ? ' e ' : ''}${cats.length > 1 ? 'OPEX e CAPEX' : ''}. Confira se o SAP aceita.</p>` : ''}</div></div>
+    ${centros.length > 1 || cats.length > 1 ? `<p class="warnline">Atenção: esta RC mistura ${centros.length > 1 ? `destinos (${esc(centros.join(', '))})` : ''}${centros.length > 1 && cats.length > 1 ? ' e ' : ''}${cats.length > 1 ? 'OPEX e CAPEX' : ''}. Confira se o SAP aceita.</p>` : ''}</div></div>
   <div class="det"><div class="col">
     <section class="card" id="rcmont" data-sap-cab="${esc(['Item RC', ...SAP_CAB].join('\t'))}">
       <div class="pad" style="padding-bottom:6px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><h2>Linhas da RC</h2><span class="tiny muted">Na ordem em que vão entrar na RC (mais urgente primeiro).</span></div>
@@ -959,7 +961,8 @@ PAGINAS.painel = (_, q) => {
   const c = cad();
   const periodo = q.periodo || '12m';
   const h = R.hoje();
-  const inicio = { '90d': R.somar(h, -90), '12m': R.somar(h, -365), ano: `${h.slice(0, 4)}-01-01`, tudo: null }[periodo] ?? R.somar(h, -365);
+  const inicios = dic({ '90d': R.somar(h, -90), '12m': R.somar(h, -365), ano: `${h.slice(0, 4)}-01-01`, tudo: null });
+  const inicio = periodo in inicios ? inicios[periodo] : inicios['12m'];
   const lista = Dados.todas().filter((s) => (!q.dep || s.dep === q.dep) && (!inicio || R.dia(s.criado) >= inicio));
   const abertas = lista.filter(R.aberta);
   const atrasadas = abertas.filter((s) => R.prazo(s).situacao === 'atrasada');
@@ -968,11 +971,11 @@ PAGINAS.painel = (_, q) => {
   const notas = lista.map((s) => s.nota).filter(Boolean);
   const pct = (a, b) => (b ? `${Math.round((100 * a) / b)}%` : '—');
   const et = R.medianas(lista);
-  const meses = {};
+  const meses = dic();
   lista.forEach((s) => { const m = s.criado.slice(0, 7); meses[m] = (meses[m] || 0) + 1; });
   const porMes = Object.entries(meses).sort().slice(-12);
   const maxMes = Math.max(1, ...porMes.map(([, n]) => n));
-  const deps = {};
+  const deps = dic();
   for (const s of lista) {
     const d = (deps[s.dep] ||= { qtd: 0, atrasadas: 0, ok: 0, n: 0 });
     d.qtd++;
@@ -980,7 +983,7 @@ PAGINAS.painel = (_, q) => {
     if (sit === 'atrasada') d.atrasadas++;
     if (sit === 'entregue_no_prazo' || sit === 'entregue_atrasada') { d.n++; if (sit === 'entregue_no_prazo') d.ok++; }
   }
-  const mot = {};
+  const mot = dic();
   lista.forEach((s) => { if (s.atraso_motivo) mot[s.atraso_motivo] = (mot[s.atraso_motivo] || 0) + 1; });
   const motTop = Object.entries(mot).sort((a, b) => b[1] - a[1]).slice(0, 5);
   const [rc, oc, en] = [et.rc[0], et.oc[0], et.entrega[0]];
@@ -1020,8 +1023,9 @@ PAGINAS.painel = (_, q) => {
 
 // ------------------------------------------------------------------ senha e administração
 PAGINAS.senha = () => `<div style="max-width:460px"><div class="head"><div><h1>${App.usuario.trocar ? 'Crie sua senha' : 'Trocar senha'}</h1>
-  <p class="muted">${App.usuario.trocar ? 'Você entrou com uma senha provisória. Escolha a sua para continuar.' : 'A senha antiga para de funcionar na hora.'}</p></div></div>
+  <p class="muted">${App.usuario.trocar ? 'Você entrou com uma senha provisória. Escolha a sua para continuar.' : 'A senha antiga deixa de entrar no app na hora.'}</p></div></div>
   <form data-acao="trocar-senha" class="card pad stack-sm">
+    ${App.usuario.trocar ? '' : '<div><label class="f" for="atual">Senha atual</label><input type="password" id="atual" name="atual" autocomplete="current-password" required></div>'}
     <div><label class="f" for="nova">Nova senha</label><input type="password" id="nova" name="nova" autocomplete="new-password" minlength="12" required><p class="hint">Pelo menos 12 caracteres, sem o seu e-mail nem palavras óbvias (senha, SLC, 123…). Uma frase curta, como “cafe forte no lab 7”, é fácil de lembrar e difícil de adivinhar.</p></div>
     <div><label class="f" for="conf">Repita a nova senha</label><input type="password" id="conf" name="conf" autocomplete="new-password" required></div>
     <button class="btn pri full">Salvar senha</button></form></div>`;
@@ -1077,31 +1081,36 @@ PAGINAS.admin = ([qual]) => {
 };
 
 // ------------------------------------------------------------------ ações
-const A = {};
+const A = dic();
 /** Limites de bom senso: barram erro de digitação e valores forjados (quantidade negativa, preço absurdo). */
 const LIMITE = { qtd: 1_000_000, preco: 100_000_000, pedido: 10_000_000_000, texto: 200 };
-/** Arquivos que podem rodar código no computador de quem abre. Não são aceitos como anexo. */
-const EXT_PERIGOSA = /\.(exe|com|bat|cmd|msi|msp|scr|pif|cpl|dll|jar|js|jse|vbs|vbe|wsf|wsh|ps1|psm1|hta|lnk|reg|iso|img|vhd|xlsm|xltm|docm|dotm|pptm|potm|ppam|xlam|sh|apk|appx)$/i;
+/** Só estes tipos viram anexo. Lista do que pode (e não do que não pode): html, atalhos, compactados e documentos com
+ *  macro ficam de fora sem precisar lembrar de cada um. */
+const EXT_OK = /\.(pdf|png|jpe?g|gif|webp|bmp|heic|tiff?|docx|xlsx|pptx|odt|ods|csv|txt|rtf|eml|msg|dwg|dxf)$/i;
+/** Nome sem caracteres invisíveis ou que invertem a escrita ("gpj.exe" mostrado como "exe.jpg") e sem ponto ou espaço
+ *  no fim, que o Windows apaga ("nota.exe." vira "nota.exe"). */
+const nomeArquivo = (n) => String(n || '').replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, '')
+  .replace(/[\\/:*?"<>|]/g, '_').replace(/[.\s]+$/, '').slice(-150) || 'arquivo';
 
 // ------------------------------------------------------------------ permissões das ações
 // As telas já escondem o que cada perfil não pode fazer. Aqui a mesma regra vale para a própria ação,
 // mesmo que alguém monte o formulário à mão, mude o endereço ou chame a função pelo console.
 const eAdmin = () => App.usuario?.papel === 'admin';
 const daSol = (fd, regra) => { const s = Dados.sol(fd.get('sid')); return !!s && regra(App.usuario, s); };
-const PODE = {
+const PODE = dic({
   'salvar-sol': (fd) => !fd.get('sid') || daSol(fd, R.podeEditar),
   assumir: comprador, encaminhar: comprador, devolver: comprador, 'encerrar-pend': comprador, revisada: comprador,
   'rc-direto': comprador, oc: comprador, previsao: comprador, atraso: comprador, imob: comprador, juntar: comprador, 'criar-rc': comprador, 'rc-lote': comprador,
   reenviar: (fd) => daSol(fd, R.podeResponder),
   comentar: (fd) => daSol(fd, R.podeVer),
-  receber: (fd) => daSol(fd, (u, s) => R.comprador(u) || s.por === u.id),
+  receber: (fd) => daSol(fd, R.podeReceber),
   avaliar: (fd) => daSol(fd, R.podeAvaliar),
   cancelar: (fd) => daSol(fd, R.podeCancelar),
   'trocar-senha': () => true,
   'dar-acesso': eAdmin, papel: eAdmin, 'param-salvar': eAdmin, 'cad-salvar': eAdmin,
-};
+});
 /** Cliques que mudam dados. Os que só mudam a tela ficam liberados. */
-const PODE_CLIQUE = { 'nova-senha': eAdmin, 'tirar-acesso': eAdmin, 'aplicar-sap': comprador, tirar: comprador, 'desfazer-montagem': comprador };
+const PODE_CLIQUE = dic({ 'nova-senha': eAdmin, 'tirar-acesso': eAdmin, 'aplicar-sap': comprador, tirar: comprador, 'desfazer-montagem': comprador, exportar: comprador });
 /** Chamado uma vez, depois que todas as ações existem: cada uma passa a conferir a permissão antes de rodar. */
 function protegerAcoes() {
   for (const [nome, fn] of Object.entries(A)) {
@@ -1117,6 +1126,14 @@ function protegerAcoes() {
   Object.freeze(A);
   Object.freeze(C);
 }
+// Regras conferidas de novo dentro da gravação, sobre a versão mais nova da solicitação (ver Dados.alterar).
+const com = (regra) => (s) => regra(App.usuario, s);
+const emAberto = (s) => comprador() && R.aberta(s);
+/** A linha ainda está com a mesma RC que aparecia na tela. */
+const mesmaRc = (antes) => (s) => emAberto(s) && ['pendente', 'rc'].includes(R.etapaItem(s)) && (s.rc || null) === (antes.rc || null);
+const compradorAtivo = (id) => cad().usuarios.some((u) => u.id === id && u.ativo && R.comprador(u));
+/** Data de um campo do formulário: só aaaa-mm-dd. */
+const dataDe = (fd, k = 'data') => { const v = fd.get(k) || ''; return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null; };
 async function rodar(fn, el) {
   const botoes = el ? [...el.querySelectorAll('button')] : [];
   botoes.forEach((b) => { b.disabled = true; });
@@ -1124,6 +1141,7 @@ async function rodar(fn, el) {
     await fn();
   } catch (e) {
     console.error(e);
+    if (e.mudou) await Loja.sincronizar().catch(() => {}); // mostra como a solicitação está agora
     flash(e.message || String(e), 'erro');
     render();
   } finally {
@@ -1138,11 +1156,12 @@ async function enviarArquivos(arquivos, tipo = 'anexo') {
   for (const f of arquivos) {
     if (!f || !f.size) continue;
     if (f.size > MAX_ANEXO) throw new Error(`“${f.name}” passa de 8 MB.`);
-    if (EXT_PERIGOSA.test(f.name)) throw new Error(`“${f.name}” não pode ser anexado: esse tipo de arquivo pode rodar programas. Mande em PDF, imagem ou planilha sem macro.`);
+    const nome = nomeArquivo(f.name);
+    if (!EXT_OK.test(nome)) throw new Error(`“${nome}” não pode ser anexado. Aceitos: PDF, imagem, .docx, .xlsx, .pptx, .csv, .txt, e-mail (.msg, .eml) e desenho (.dwg, .dxf).`);
     const id = Dados.id('a_');
     const caminho = `anexos/${id}.enc`;
-    await Loja.gravarAnexo(caminho, new Uint8Array(await f.arrayBuffer()), 'Anexo');
-    out.push({ id, nome: f.name, tipo, tam: f.size, por: App.usuario.id, em: R.agora(), caminho });
+    await Loja.gravarAnexo(caminho, new Uint8Array(await f.arrayBuffer()));
+    out.push({ id, nome, tipo, tam: f.size, por: App.usuario.id, em: R.agora(), caminho });
   }
   return out;
 }
@@ -1158,9 +1177,9 @@ A['salvar-sol'] = async (fd, form) => {
   if (!comum.dep) erros.push('Escolha o departamento.');
   if (!comum.centro) erros.push('Escolha o centro.');
   if (!R.PRIO[comum.prio]) erros.push('Escolha a prioridade.');
-  if (!comum.precisa) erros.push('Informe até quando precisa receber.');
+  if (!dataDe(fd, 'precisa')) erros.push('Informe até quando precisa receber.');
   else if (!s0 && comum.precisa < R.hoje()) erros.push('A data de entrega não pode ser no passado.');
-  if (!comum.cat) erros.push('Escolha a categoria (OPEX ou CAPEX).');
+  if (!['OPEX', 'CAPEX'].includes(comum.cat)) erros.push('Escolha a categoria (OPEX ou CAPEX).');
   if (!comum.just) erros.push('Diga para que será usado.');
   if (comum.prio === 'ALTA' && !comum.impactos) erros.push('Prioridade alta: diga o que acontece se não chegar a tempo.');
   if (fd.get('outro_cc') && !comum.cobrar) erros.push('Escolha o centro de custo que vai pagar, ou desmarque “Cobrar de outro centro”.');
@@ -1192,8 +1211,8 @@ A['salvar-sol'] = async (fd, form) => {
     const it = itens[0];
     const fotos = await enviarArquivos([it.foto], 'foto');
     delete it.foto;
-    const trav = R.travada(App.usuario, s0);
     await Dados.alterar(s0.id, (s) => {
+      const trav = R.travada(App.usuario, s);
       const novo = { ...comum, ...(trav ? {} : it) };
       const nomes = { titulo: 'item', qtd: 'quantidade', un: 'unidade', emb: 'embalagem', preco: 'preço', desc: 'especificação', marca: 'marca', sap: 'código SAP', link: 'link',
         dep: 'departamento', centro: 'centro de entrega', prio: 'prioridade', precisa: 'data', cat: 'categoria', just: 'justificativa', impactos: 'impactos', obs: 'observações',
@@ -1203,7 +1222,7 @@ A['salvar-sol'] = async (fd, form) => {
       s.anexos = [...(s.anexos || []), ...anexos, ...fotos];
       if (mud.length && !comprador() && s.resp && !s.pend) s.retornou_em = R.agora();
       if (mud.length || anexos.length || fotos.length) reg(s, `Solicitação editada${mud.length ? `: ${mud.map((k) => nomes[k]).join(', ')}` : ''}${anexos.length + fotos.length ? ` (+${anexos.length + fotos.length} anexo)` : ''}.`);
-    }, 'Edita solicitação');
+    }, com(R.podeEditar));
     voltar(s0, 'Alterações salvas.');
     return;
   }
@@ -1212,7 +1231,7 @@ A['salvar-sol'] = async (fd, form) => {
     const fotos = await enviarArquivos([it.foto], 'foto');
     delete it.foto;
     const agora = R.agora();
-    const s = { id: Dados.id('s_'), cod: `SOL-${agora.slice(2, 4)}${agora.slice(5, 7)}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
+    const s = { id: Dados.id('s_'), cod: `SOL-${agora.slice(2, 4)}${agora.slice(5, 7)}-${Cripto.aleatorio(5, 'ABCDEFGHJKMNPQRSTUVWXYZ23456789')}`,
       criado: agora, por: App.usuario.id, origem: 'app', ...comum, ...it, anexos: [...anexos, ...fotos], hist: [] };
     reg(s, 'Solicitação criada.');
     await Dados.criar(s);
@@ -1223,23 +1242,23 @@ A['salvar-sol'] = async (fd, form) => {
   else { flash(`${criadas.length} solicitações enviadas, uma por item.`); ir('#/minhas'); }
 };
 
-A.assumir = async (fd) => { const s = sol(fd); await Dados.alterar(s.id, (x) => { x.resp = App.usuario.id; reg(x, `Assumida por ${App.usuario.nome}.`); }); voltar(s, 'Agora você é o responsável.'); };
-A.encaminhar = async (fd) => { const s = sol(fd); const r = fd.get('resp'); await Dados.alterar(s.id, (x) => { x.resp = r; reg(x, `Encaminhada para ${nomeDe(r)}.`); }); voltar(s, 'Encaminhada.'); };
+A.assumir = async (fd) => { const s = sol(fd); await Dados.alterar(s.id, (x) => { x.resp = App.usuario.id; reg(x, `Assumida por ${App.usuario.nome}.`); }, emAberto); voltar(s, 'Agora você é o responsável.'); };
+A.encaminhar = async (fd) => { const s = sol(fd); const r = fd.get('resp'); if (!compradorAtivo(r)) throw new Error('Escolha um comprador com acesso ativo.'); await Dados.alterar(s.id, (x) => { x.resp = r; reg(x, `Encaminhada para ${nomeDe(r)}.`); }, emAberto); voltar(s, 'Encaminhada.'); };
 A.devolver = async (fd) => {
   const s = sol(fd);
   const txt = (fd.get('texto') || '').trim();
   if (!txt) throw new Error('Escreva o que o solicitante precisa ajustar.');
   const mont = Dados.montagens().find((m) => m.itens.includes(s.id));
-  if (mont) await Dados.alterarMontagens((ms) => ms.map((m) => ({ ...m, itens: m.itens.filter((x) => x !== s.id) })));
   await Dados.alterar(s.id, (x) => {
     x.pend = txt; x.pend_em = R.agora(); x.retornou_em = null; x.resp ||= App.usuario.id;
     if (mont) reg(x, 'Retirada da RC em montagem para ajuste.');
     reg(x, txt, 'pendencia');
-  }, 'Devolve para ajuste');
+  }, emAberto);
+  if (mont) await Dados.alterarMontagens((ms) => ms.map((m) => ({ ...m, itens: m.itens.filter((x) => x !== s.id) })));
   voltar(s, 'Devolvida ao solicitante para ajuste.');
 };
-A['encerrar-pend'] = async (fd) => { const s = sol(fd); await Dados.alterar(s.id, (x) => { x.pend = null; x.pend_em = null; reg(x, 'Ajuste resolvido por outro canal.'); }); voltar(s, 'Pendência encerrada.'); };
-A.revisada = async (fd) => { const s = sol(fd); await Dados.alterar(s.id, (x) => { x.retornou_em = null; reg(x, 'Ajuste revisado pelo comprador.'); }); voltar(s); };
+A['encerrar-pend'] = async (fd) => { const s = sol(fd); await Dados.alterar(s.id, (x) => { x.pend = null; x.pend_em = null; reg(x, 'Ajuste resolvido por outro canal.'); }, emAberto); voltar(s, 'Pendência encerrada.'); };
+A.revisada = async (fd) => { const s = sol(fd); await Dados.alterar(s.id, (x) => { x.retornou_em = null; reg(x, 'Ajuste revisado pelo comprador.'); }, emAberto); voltar(s); };
 A.reenviar = async (fd) => {
   const s = sol(fd);
   const txt = (fd.get('texto') || '').trim();
@@ -1249,7 +1268,7 @@ A.reenviar = async (fd) => {
     x.anexos = [...(x.anexos || []), ...arq];
     reg(x, (txt || 'Ajustado.') + (arq.length ? `\nAnexos: ${arq.map((a) => a.nome).join(', ')}` : ''), 'resposta');
     x.pend = null; x.pend_em = null; x.retornou_em = R.agora();
-  }, 'Reenvia ajuste');
+  }, com(R.podeResponder));
   voltar(s, 'Reenviada. A solicitação voltou para o comprador.');
 };
 A.comentar = async (fd) => {
@@ -1257,13 +1276,13 @@ A.comentar = async (fd) => {
   const txt = (fd.get('texto') || '').trim();
   const arq = await enviarArquivos([fd.get('arquivo')]);
   if (!txt && !arq.length) throw new Error('Escreva um comentário.');
-  await Dados.alterar(s.id, (x) => { x.anexos = [...(x.anexos || []), ...arq]; reg(x, (txt || '') + (arq.length ? `\nAnexo: ${arq[0].nome}` : ''), 'comentario'); }, 'Comentário');
+  await Dados.alterar(s.id, (x) => { x.anexos = [...(x.anexos || []), ...arq]; reg(x, (txt || '') + (arq.length ? `\nAnexo: ${arq[0].nome}` : ''), 'comentario'); }, com(R.podeVer));
   App.sujo = false;
   ir(`#/s/${s.id}`);
   setTimeout(() => document.getElementById('historico')?.scrollIntoView(), 50);
 };
 
-async function aplicarRC(sids, numeroRc, data) {
+async function aplicarRC(sids, numeroRc, data, regra = (s) => comprador() && R.livre(s)) {
   const num = numSap(numeroRc);
   if (!num) throw new Error('Número da RC inválido: use de 6 a 12 dígitos, como aparece no SAP.');
   let n = Math.max(0, ...Dados.todas().filter((s) => s.rc === num).map((s) => s.item_rc || 0));
@@ -1271,13 +1290,13 @@ async function aplicarRC(sids, numeroRc, data) {
   await Dados.alterarVarias(sids, (s) => {
     s.rc = num; s.item_rc = plano.get(s.id); s.data_rc = data || R.hoje(); s.resp ||= App.usuario.id; s.pend = null; s.retornou_em = null;
     reg(s, `Incluída na RC ${num}, item ${plano.get(s.id)}.`);
-  }, `RC ${num}`);
+  }, regra);
   if (Dados.montagens().some((m) => m.itens.some((x) => plano.has(x)))) {
     await Dados.alterarMontagens((ms) => ms.map((m) => ({ ...m, itens: m.itens.filter((x) => !plano.has(x)) })));
   }
   return num;
 }
-A['rc-direto'] = async (fd) => { const s = sol(fd); const num = await aplicarRC([s.id], fd.get('numero'), fd.get('data')); voltar(s, `RC ${num} registrada.`); };
+A['rc-direto'] = async (fd) => { const s = sol(fd); const num = await aplicarRC([s.id], fd.get('numero'), dataDe(fd), mesmaRc({ rc: s.rc })); voltar(s, `RC ${num} registrada.`); };
 
 function idsDoForm(fd, form) {
   const ids = fd.getAll('itens').filter(Boolean);
@@ -1291,55 +1310,56 @@ A.oc = async (fd, form) => {
   const num = numSap(fd.get('numero'));
   if (!num) throw new Error('Número do pedido inválido: use de 6 a 12 dígitos.');
   const forn = (fd.get('forn') || '').trim() || null;
-  const prev = fd.get('prev') || null;
+  const prev = dataDe(fd, 'prev');
   const valor = (fd.get('valor_oc') || '').trim() ? lerNum(fd.get('valor_oc')) : null;
   if (valor != null && !(valor > 0 && valor <= LIMITE.pedido)) throw new Error('Valor do pedido inválido.');
   if (valor != null && ids.length > 1) throw new Error('O valor do pedido vale para uma linha só. Lance o valor em cada solicitação ou importe o relatório do SAP.');
   await Dados.alterarVarias(ids, (s) => {
     if (valor != null) { s.oc_valor = valor; s.oc_moeda = 'BRL'; s.oc_qtd = s.qtd; }
-    s.oc = num; s.data_oc = fd.get('data') || R.hoje(); if (forn) s.forn = forn; if (prev) s.prev = prev;
+    s.oc = num; s.data_oc = dataDe(fd) || R.hoje(); if (forn) s.forn = forn; if (prev) s.prev = prev;
     reg(s, `Pedido (OC) ${num} emitido pelo Suprimentos${forn ? `. Fornecedor: ${forn}` : ''}${prev ? `. Previsão: ${dataCurta(prev)}` : ''}.`);
-  }, `Pedido ${num}`);
+  }, (s) => emAberto(s) && ['rc', 'oc'].includes(R.etapaItem(s)));
   if (ids.length === 1 && fd.get('sid')) voltar(Dados.sol(ids[0]), `Pedido ${num} registrado.`);
   else { flash(`Pedido ${num} lançado em ${plural(ids.length, 'linha', 'linhas')}. Agora elas estão em “Entrega”.`); ir(link('/compras', { aba: 'entrega' })); }
 };
 A.previsao = async (fd, form) => {
   const ids = idsDoForm(fd, form);
-  const prev = fd.get('prev');
+  const prev = dataDe(fd, 'prev');
   if (!ids.length) throw new Error('Marque pelo menos uma linha.');
   if (!prev) throw new Error('Informe a nova previsão.');
-  await Dados.alterarVarias(ids, (s) => { s.prev = prev; reg(s, `Previsão de entrega: ${dataCurta(prev)}.`); }, 'Previsão de entrega');
+  await Dados.alterarVarias(ids, (s) => { s.prev = prev; reg(s, `Previsão de entrega: ${dataCurta(prev)}.`); }, emAberto);
   if (fd.get('sid')) voltar(Dados.sol(ids[0]), 'Previsão atualizada.');
   else { flash(`Previsão atualizada em ${plural(ids.length, 'linha', 'linhas')}.`); render(); }
 };
-A.atraso = async (fd) => { const s = sol(fd); const m = fd.get('motivo'); if (!m) throw new Error('Escolha o motivo.'); await Dados.alterar(s.id, (x) => { x.atraso_motivo = m; x.atraso_txt = (fd.get('texto') || '').trim() || null; reg(x, `Atraso justificado: ${m}.`); }); voltar(s, 'Justificativa salva.'); };
-A.imob = async (fd) => { const s = sol(fd); await Dados.alterar(s.id, (x) => { x.imob = (fd.get('numero') || '').trim() || null; reg(x, `Imobilizado / OI: ${x.imob || 'removido'}.`); }); voltar(s, 'Salvo.'); };
+A.atraso = async (fd) => { const s = sol(fd); const m = fd.get('motivo'); if (!m) throw new Error('Escolha o motivo.'); await Dados.alterar(s.id, (x) => { x.atraso_motivo = m; x.atraso_txt = (fd.get('texto') || '').trim() || null; reg(x, `Atraso justificado: ${m}.`); }, (x) => comprador() && !x.cancelada); voltar(s, 'Justificativa salva.'); };
+A.imob = async (fd) => { const s = sol(fd); await Dados.alterar(s.id, (x) => { x.imob = (fd.get('numero') || '').trim() || null; reg(x, `Imobilizado / OI: ${x.imob || 'removido'}.`); }, comprador); voltar(s, 'Salvo.'); };
 A.receber = async (fd) => {
   const s = sol(fd);
   const rec = fd.get('rec') || null;
+  if (rec && !R.RECEB[rec]) throw new Error('Escolha como a entrega chegou.');
   const obs = (fd.get('obs') || '').trim() || null;
   if (rec && rec !== 'total' && !obs) throw new Error('Descreva o que veio faltando ou com problema.');
   await Dados.alterar(s.id, (x) => {
-    x.rec = rec; x.rec_obs = obs; x.data_rec = rec ? fd.get('data') || R.hoje() : null;
+    x.rec = rec; x.rec_obs = obs; x.data_rec = rec ? dataDe(fd) || R.hoje() : null;
     reg(x, rec ? `${R.RECEB[rec]}${obs ? `: ${obs}` : ''}.` : 'Recebimento desfeito: ainda não chegou.');
-  }, 'Recebimento');
+  }, com(R.podeReceber));
   voltar(s, rec === 'total' ? 'Recebimento registrado. Compra concluída.' : 'Recebimento registrado.');
 };
 A.avaliar = async (fd) => {
   const s = sol(fd);
   const nota = +fd.get('nota');
   const com = (fd.get('comentario') || '').trim();
-  if (!(nota >= 1 && nota <= 5)) throw new Error('Escolha de 1 a 5 estrelas.');
+  if (!(Number.isInteger(nota) && nota >= 1 && nota <= 5)) throw new Error('Escolha de 1 a 5 estrelas.');
   if (nota < R.param(cad(), 'nota_minima_sem_comentario') && !com) throw new Error('Para notas baixas, conte o que aconteceu.');
-  await Dados.alterar(s.id, (x) => { x.nota = nota; x.nota_txt = com || null; x.avaliada_em = R.agora(); reg(x, `Avaliou com ${nota} ${nota === 1 ? 'estrela' : 'estrelas'}.`); });
+  await Dados.alterar(s.id, (x) => { x.nota = nota; x.nota_txt = com || null; x.avaliada_em = R.agora(); reg(x, `Avaliou com ${nota} ${nota === 1 ? 'estrela' : 'estrelas'}.`); }, com(R.podeAvaliar));
   voltar(s, 'Obrigado pela avaliação!');
 };
 A.cancelar = async (fd) => {
   const s = sol(fd);
   const m = (fd.get('motivo') || '').trim();
   if (!m) throw new Error('Diga o motivo do cancelamento.');
+  await Dados.alterar(s.id, (x) => { x.cancelada = true; x.motivo_canc = m; reg(x, `Cancelada: ${m}`); }, com(R.podeCancelar));
   if (Dados.montagens().some((x) => x.itens.includes(s.id))) await Dados.alterarMontagens((ms) => ms.map((x) => ({ ...x, itens: x.itens.filter((i) => i !== s.id) })));
-  await Dados.alterar(s.id, (x) => { x.cancelada = true; x.motivo_canc = m; reg(x, `Cancelada: ${m}`); }, 'Cancela solicitação');
   voltar(s, 'Solicitação cancelada.');
 };
 
@@ -1361,7 +1381,7 @@ A.juntar = async (fd) => {
     mid = m.id;
     m.itens = [...new Set([...m.itens, ...ids])];
     return semEstas.filter((x) => x.itens.length || x.id === m.id);
-  }, 'Monta RC');
+  });
   flash(`${plural(ids.length, 'linha adicionada', 'linhas adicionadas')} à RC em montagem.`);
   App.sujo = false;
   ir(`#/montagem/${mid}`);
@@ -1370,7 +1390,7 @@ A.juntar = async (fd) => {
 A['rc-lote'] = async (fd) => {
   const ids = fd.getAll('itens').map(Dados.sol).filter((s) => s && R.livre(s)).sort(R.ordemUrgencia(prazosAtuais())).map((s) => s.id);
   if (!ids.length) throw new Error('Marque pelo menos uma linha sem RC.');
-  const num = await aplicarRC(ids, fd.get('numero'), fd.get('data'));
+  const num = await aplicarRC(ids, fd.get('numero'), dataDe(fd));
   App.sujo = false;
   flash(`RC ${num} criada com ${plural(ids.length, 'linha', 'linhas')}. Agora ela está em “Com Suprimentos”.`);
   ir(link('/compras', { aba: 'suprimentos' }));
@@ -1378,8 +1398,9 @@ A['rc-lote'] = async (fd) => {
 A['criar-rc'] = async (fd) => {
   const m = Dados.montagens().find((x) => x.id === fd.get('mid'));
   if (!m) throw new Error('Esta RC em montagem não existe mais.');
-  const ids = m.itens.map(Dados.sol).filter(Boolean).sort(R.ordemUrgencia(prazosAtuais())).map((s) => s.id);
-  const num = await aplicarRC(ids, fd.get('numero'), fd.get('data'));
+  const ids = m.itens.map(Dados.sol).filter((s) => s && R.livre(s)).sort(R.ordemUrgencia(prazosAtuais())).map((s) => s.id);
+  if (!ids.length) throw new Error('Nenhuma linha desta montagem está sem RC.');
+  const num = await aplicarRC(ids, fd.get('numero'), dataDe(fd));
   await Dados.alterarMontagens((ms) => ms.filter((x) => x.id !== m.id));
   flash(`RC ${num} criada com ${plural(ids.length, 'linha', 'linhas')}. Agora ela está em “Com Suprimentos”.`);
   ir(link('/compras', { aba: 'suprimentos' }));
@@ -1391,9 +1412,15 @@ A['trocar-senha'] = async (fd) => {
   if (ruim) throw new Error(ruim);
   if (nova !== (fd.get('conf') || '').trim()) throw new Error('As duas senhas não conferem.');
   const h = await Cripto.emailHash(App.usuario.email, App.cfg.sal);
+  // sem a senha atual, quem achasse a tela aberta trocaria a senha e ficaria com o acesso
+  if (!App.usuario.trocar) {
+    const atual = (fd.get('atual') || '').trim();
+    try { await Cripto.abrir(Dados.chaves()[h], atual, h); } catch { throw new Error('A senha atual não confere.'); }
+    if (nova === atual) throw new Error('A nova senha é igual à atual.');
+  }
   const ent = await Cripto.embrulhar(App.rawK, nova, h);
-  await Dados.alterarChaves((k) => { k[h] = ent; }, 'Troca de senha');
-  await Dados.alterarCad((c) => { const u = c.usuarios.find((x) => x.id === App.usuario.id); if (u) u.trocar = false; }, 'Troca de senha');
+  await Dados.alterarChaves((k) => { k[h] = ent; });
+  await Dados.alterarCad((c) => { const u = c.usuarios.find((x) => x.id === App.usuario.id); if (u) u.trocar = false; });
   definirUsuario(Dados.cad().usuarios.find((x) => x.id === App.usuario.id) || App.real);
   flash('Senha salva.');
   ir(comprador() ? '#/compras' : '#/minhas');
@@ -1405,15 +1432,19 @@ A['dar-acesso'] = async (fd) => {
   if (!nome || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error('Informe nome e e-mail válidos.');
   const uid = fd.get('uid');
   if (cad().usuarios.some((u) => u.email === email && u.id !== uid && u.ativo)) throw new Error('Já existe alguém com este e-mail.');
+  const papel = fd.get('papel') || 'solicitante';
+  if (!PAPEIS[papel]) throw new Error('Escolha o perfil.');
+  const emailAntigo = cad().usuarios.find((u) => u.id === uid)?.email;
+  const hAntigo = emailAntigo && emailAntigo !== email ? await Cripto.emailHash(emailAntigo, App.cfg.sal) : null;
   const senha = Cripto.senhaAleatoria();
   const h = await Cripto.emailHash(email, App.cfg.sal);
   const ent = await Cripto.embrulhar(App.rawK, senha, h);
   await Dados.alterarCad((c) => {
     let u = c.usuarios.find((x) => x.id === uid);
     if (!u) { u = { id: Dados.id('u_') }; c.usuarios.push(u); }
-    Object.assign(u, { nome, email, papel: fd.get('papel') || 'solicitante', dep: fd.get('dep') || u.dep || null, ativo: true, trocar: true });
-  }, 'Acesso');
-  await Dados.alterarChaves((k) => { k[h] = ent; }, 'Acesso');
+    Object.assign(u, { nome, email, papel, dep: fd.get('dep') || u.dep || null, ativo: true, trocar: true });
+  });
+  await Dados.alterarChaves((k) => { k[h] = ent; if (hAntigo) delete k[hAntigo]; });
   mostrarSenha(nome, email, senha);
 };
 function mostrarSenha(nome, email, senha) {
@@ -1427,13 +1458,14 @@ function mostrarSenha(nome, email, senha) {
 }
 A.papel = async (fd) => {
   const uid = fd.get('uid');
+  if (!PAPEIS[fd.get('papel')]) throw new Error('Escolha o perfil.');
   if (uid === App.usuario.id && fd.get('papel') !== 'admin') throw new Error('Você não pode tirar o próprio perfil de administrador.');
-  await Dados.alterarCad((c) => { const u = c.usuarios.find((x) => x.id === uid); if (u) u.papel = fd.get('papel'); }, 'Perfil');
+  await Dados.alterarCad((c) => { const u = c.usuarios.find((x) => x.id === uid); if (u) u.papel = fd.get('papel'); });
   flash('Perfil alterado.');
   render();
 };
 A['param-salvar'] = async (fd) => {
-  await Dados.alterarCad((c) => { c.parametros ||= {}; for (const k of Object.keys(R.PARAM_PADRAO)) { const v = +fd.get(k); if (v > 0) c.parametros[k] = v; } }, 'Parâmetros');
+  await Dados.alterarCad((c) => { c.parametros ||= {}; for (const k of Object.keys(R.PARAM_PADRAO)) { const v = +fd.get(k); if (v > 0 && v < 1000) c.parametros[k] = v; } });
   flash('Parâmetros salvos.');
   render();
 };
@@ -1453,13 +1485,13 @@ A['cad-salvar'] = async (fd, form) => {
       for (const k of ['descricao', 'nome', 'grupo']) if (fd.has(`novo-${k}`) && k !== chave) x[k] = (fd.get(`novo-${k}`) || '').trim() || null;
       lista.push(x);
     }
-  }, 'Cadastros');
+  });
   flash('Cadastro salvo.');
   render();
 };
 
 // cliques
-const C = {};
+const C = dic();
 C.menu = () => {
   const r = document.documentElement;
   if (r.dataset.menu === 'fechado') delete r.dataset.menu; else r.dataset.menu = 'fechado';
@@ -1472,7 +1504,7 @@ C.tema = () => {
   try { localStorage.setItem('tema', r.dataset.theme); } catch { /* ok */ }
 };
 function sair(aviso) {
-  ['compras:k', 'compras:email', 'compras:ativo'].forEach((x) => sessionStorage.removeItem(x));
+  ['compras:k', 'compras:email', 'compras:ativo', 'compras:vercomo'].forEach((x) => sessionStorage.removeItem(x));
   if (aviso) sessionStorage.setItem('compras:aviso', aviso);
   location.replace(location.pathname);
 }
@@ -1543,10 +1575,11 @@ C['desfazer-montagem'] = (el) => {
   rodar(async () => { await Dados.alterarMontagens((ms) => ms.filter((m) => m.id !== el.dataset.mid)); flash('Montagem desfeita. As linhas voltaram para a lista.'); ir('#/compras'); });
 };
 C.baixar = (el) => rodar(async () => {
-  if (EXT_PERIGOSA.test(el.dataset.nome || '') && !confirm(`“${el.dataset.nome}” é um tipo de arquivo que pode rodar programas. Só abra se souber quem mandou e o que é. Baixar mesmo assim?`)) return;
+  const nome = nomeArquivo(el.dataset.nome);
+  if (!EXT_OK.test(nome) && !confirm(`“${nome}” é um tipo de arquivo que pode rodar programas. Só abra se souber quem mandou e o que é. Baixar mesmo assim?`)) return;
   const u8 = await Loja.lerAnexo(el.dataset.caminho);
   const url = URL.createObjectURL(new Blob([u8]));
-  Object.assign(document.createElement('a'), { href: url, download: el.dataset.nome }).click();
+  Object.assign(document.createElement('a'), { href: url, download: nome }).click();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 });
 C['nova-senha'] = (el) => {
@@ -1556,18 +1589,19 @@ C['nova-senha'] = (el) => {
     const senha = Cripto.senhaAleatoria();
     const h = await Cripto.emailHash(u.email, App.cfg.sal);
     const ent = await Cripto.embrulhar(App.rawK, senha, h);
-    await Dados.alterarChaves((k) => { k[h] = ent; }, 'Acesso');
-    await Dados.alterarCad((c) => { const x = c.usuarios.find((y) => y.id === u.id); if (x) x.trocar = true; }, 'Acesso');
+    await Dados.alterarChaves((k) => { k[h] = ent; });
+    await Dados.alterarCad((c) => { const x = c.usuarios.find((y) => y.id === u.id); if (x) x.trocar = true; });
     mostrarSenha(u.nome, u.email, senha);
   });
 };
 C['tirar-acesso'] = (el) => {
   const u = pessoa(el.dataset.uid);
-  if (!confirm(`Tirar o acesso de ${u.nome}? As solicitações dela continuam no histórico.`)) return;
+  if (!u || u.id === App.usuario.id) { flash('Você não pode tirar o próprio acesso.', 'erro'); render(); return; }
+  if (!confirm(`Tirar o acesso de ${u.nome}? As solicitações dela continuam no histórico.\n\nSe a saída for por quebra de confiança, rode depois a troca da chave mestra (está no README): é o que impede a leitura dos dados novos por quem guardou a chave.`)) return;
   rodar(async () => {
     const h = await Cripto.emailHash(u.email, App.cfg.sal);
-    await Dados.alterarChaves((k) => { delete k[h]; }, 'Acesso');
-    await Dados.alterarCad((c) => { const x = c.usuarios.find((y) => y.id === u.id); if (x) x.ativo = false; }, 'Acesso');
+    await Dados.alterarChaves((k) => { delete k[h]; });
+    await Dados.alterarCad((c) => { const x = c.usuarios.find((y) => y.id === u.id); if (x) x.ativo = false; });
     flash(`${u.nome} não tem mais acesso.`);
     render();
   });
@@ -1583,9 +1617,8 @@ C.exportar = () => {
     ['Precisa até', (s) => dataHora(s.precisa)], ['RC', (s) => s.rc], ['Item RC', (s) => s.item_rc], ['Pedido', (s) => s.oc], ['Fornecedor', (s) => s.forn],
     ['Recebido em', (s) => dataHora(s.data_rec)], ['Status', (s) => R.NOME[R.status(s)]], ['Prazo', (s) => R.prazo(s).texto], ['Motivo do atraso', (s) => s.atraso_motivo],
     ['Nota', (s) => s.nota], ['Para quem', (s) => s.para], ['Cobrar em', (s) => s.cobrar], ['Fornecedor sugerido', (s) => s.forn_sug], ['Origem', (s) => s.origem]];
-  const cel = (v) => { const t = String(v ?? ''); return /[;"\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
-  const csv = [col.map(([n]) => n).join(';'), ...lista.map((s) => col.map(([, f]) => cel(f(s))).join(';'))].join('\r\n');
-  const url = URL.createObjectURL(new Blob([`﻿${csv}`], { type: 'text/csv;charset=utf-8' }));
+  const csv = Planilha.paraCsv([col.map(([n]) => n), ...lista.map((s) => col.map(([, f]) => f(s)))]); // neutraliza fórmulas
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
   Object.assign(document.createElement('a'), { href: url, download: `compras-historico-${R.hoje()}.csv` }).click();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 };
@@ -1660,9 +1693,11 @@ async function iniciarApp() {
   const checar = async () => {
     if (document.visibilityState !== 'visible') return;
     try {
-      if (await Loja.sincronizar()) {
-        const eu = Dados.cad().usuarios.find((u) => u.id === App.usuario.id);
-        if (!eu || !eu.ativo) { sair('Seu acesso foi encerrado pelo administrador.'); return; }
+      const mudou = await Loja.sincronizar();
+      // conferido sempre, e não só quando algo mudou: uma consulta que falha no meio já pode ter trazido a mudança
+      const eu = Dados.cad().usuarios.find((u) => u.id === App.usuario.id);
+      if (!eu || !eu.ativo) { sair('Seu acesso foi encerrado pelo administrador.'); return; }
+      if (mudou || eu.papel !== App.real.papel) {
         definirUsuario(eu);
         if (App.sujo || document.querySelector('dialog[open]')) { App.pendente = true; atualizarSync(); } else render();
       }

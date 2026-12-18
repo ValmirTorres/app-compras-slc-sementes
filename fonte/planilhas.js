@@ -3,10 +3,9 @@
 const Planilha = (() => {
   const td = new TextDecoder();
 
-  async function inflar(u8) {
-    const fluxo = new Blob([u8]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
-    return new Uint8Array(await new Response(fluxo).arrayBuffer());
-  }
+  // Uma planilha pequena pode ser montada para virar gigabytes ou bilhões de linhas e travar o navegador.
+  const MAX = { aberto: 100 * 1024 * 1024, linhas: 100000, colunas: 500 };
+  const inflar = (u8) => Cripto.fluxo(u8, new DecompressionStream('deflate-raw'), MAX.aberto);
 
   /** Abre um .zip e devolve uma função que lê um arquivo de dentro dele como texto. */
   function zip(buf) {
@@ -19,7 +18,7 @@ const Planilha = (() => {
     if (fim < 0) throw new Error('Não consegui abrir a planilha (.xlsx inválido).');
     const n = dv.getUint16(fim + 10, true);
     let p = dv.getUint32(fim + 16, true);
-    const arquivos = {};
+    const arquivos = dic();
     for (let i = 0; i < n; i++) {
       if (dv.getUint32(p, true) !== 0x02014b50) break;
       const metodo = dv.getUint16(p + 10, true);
@@ -74,6 +73,7 @@ const Planilha = (() => {
       for (const c of row.getElementsByTagName('c')) {
         const ref = c.getAttribute('r');
         if (ref) i = coluna(ref);
+        if (!(i >= 0 && i < MAX.colunas)) break;
         const t = c.getAttribute('t');
         const v = c.getElementsByTagName('v')[0]?.textContent;
         let val = '';
@@ -85,7 +85,9 @@ const Planilha = (() => {
         r[i++] = val;
       }
       const num = +row.getAttribute('r');
-      linhas[num ? num - 1 : linhas.length] = r;
+      const pos = num ? num - 1 : linhas.length;
+      if (!(pos >= 0 && pos < MAX.linhas)) throw new Error(`A planilha passa de ${MAX.linhas.toLocaleString('pt-BR')} linhas. Divida em partes.`);
+      linhas[pos] = r;
     }
     return Array.from(linhas, (r) => Array.from(r || [], (x) => x ?? ''));
   }

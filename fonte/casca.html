@@ -7,7 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>Compras · SLC Sementes</title>
-<script>(function(){try{var t=localStorage.getItem('tema');if(t)document.documentElement.dataset.theme=t;if(localStorage.getItem('menu')==='fechado')document.documentElement.dataset.menu='fechado'}catch(e){}})()</script>
+<script>(function(){if(window.top!==window.self){document.documentElement.hidden=true;return}try{var t=localStorage.getItem('tema');if(t)document.documentElement.dataset.theme=t;if(localStorage.getItem('menu')==='fechado')document.documentElement.dataset.menu='fechado'}catch(e){}})()</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap">
@@ -47,10 +47,11 @@
 <script>/*CRIPTO*/</script>
 <script id="config" type="application/json">/*CONFIG*/</script>
 <script id="pacote" type="application/json">/*PACOTE*/</script>
-<script id="chaves-copia" type="application/json">/*CHAVES*/</script>
 <script>
 'use strict';
 (() => {
+  // Dentro de uma moldura (iframe) de outro site, a página não funciona: evita cliques enganados (clickjacking).
+  if (window.top !== window.self) { document.body.replaceChildren(); return; }
   const PUB = JSON.parse(document.getElementById('config').textContent);
   const PACOTE = JSON.parse(document.getElementById('pacote').textContent);
 
@@ -66,25 +67,28 @@
     document.body.appendChild(s);
   }
 
-  // As senhas embrulhadas ficam no ramo de dados. Tenta a versão mais nova; se a rede bloquear,
-  // usa a cópia que veio junto com a página (de quando ela foi publicada).
+  // As senhas embrulhadas ficam só no ramo de dados, lidas na hora por dois caminhos. A página não leva cópia:
+  // uma cópia deixaria senha trocada e acesso retirado funcionando até a próxima publicação.
+  const ler = async (url, opt = {}) => {
+    const r = await fetch(url, { cache: 'no-store', ...opt });
+    if (!r.ok) throw new Error(`GitHub respondeu ${r.status}`);
+    return r.json();
+  };
   const fontes = [
-    async () => (await fetch(`${PUB.raw}/${PUB.repo}/${PUB.ramo}/chaves.json?t=${Date.now()}`, { cache: 'no-store' })).json(),
-    async () => (await fetch(`${PUB.api}/repos/${PUB.repo}/contents/chaves.json?ref=${PUB.ramo}`,
-      { cache: 'no-store', headers: { Accept: 'application/vnd.github.raw+json' } })).json(),
-    async () => JSON.parse(document.getElementById('chaves-copia').textContent || '{}'),
+    () => ler(`${PUB.api}/repos/${PUB.repo}/contents/chaves.json?ref=${PUB.ramo}`, { headers: { Accept: 'application/vnd.github.raw+json' } }),
+    () => ler(`${PUB.raw}/${PUB.repo}/${PUB.ramo}/chaves.json?t=${Date.now()}`),
   ];
 
   async function entrar(email, senha) {
     const h = await Cripto.emailHash(email, PUB.sal);
+    let chaves = null;
     for (const fonte of fontes) {
-      let chaves;
-      try { chaves = await fonte(); } catch { continue; }
-      const e = chaves && chaves[h];
-      if (!e) continue;
-      try { return await Cripto.abrir(e, senha, h); } catch { /* não confere com esta versão; tenta a próxima */ }
+      try { chaves = await fonte(); break; } catch { /* sem resposta: tenta o outro caminho */ }
     }
-    throw new Error('E-mail ou senha incorretos.');
+    if (!chaves) throw new Error('Não consegui falar com o GitHub. Confira a internet e tente de novo.');
+    // a primeira fonte que responde decide; a outra (que pode estar minutos atrasada) não serve de segunda chance
+    const e = Object.hasOwn(chaves, h) ? chaves[h] : null;
+    try { return await Cripto.abrir(e, senha, h); } catch { throw new Error('E-mail ou senha incorretos.'); }
   }
 
   const form = document.getElementById('entrar');
