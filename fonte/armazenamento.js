@@ -3,6 +3,7 @@
      chaves.json            senhas embrulhadas (só texto cifrado; usado na tela de login)
      cadastros.json.enc     pessoas, departamentos, centros, unidades, motivos, parâmetros
      montagens.json.enc     RCs em montagem
+     materiais.json.enc     base de materiais: código SAP, descrição, grupo e conta contábil
      s/AAAA-MM.json.enc     solicitações abertas naquele mês
      anexos/<id>.enc        arquivos anexados
    Leitura: a página consulta o ramo a cada 20 s (resposta 304 quando nada mudou, sem custo) e baixa
@@ -21,11 +22,11 @@ const Higiene = (() => {
   const MOEDA = /^[A-Z]{3}$/;
   const ANEXO = /^anexos\/a_[a-z0-9]+\.enc$/;
   const TIPOS = new Set(['evento', 'comentario', 'pendencia', 'resposta']);
-  const PAPEIS = new Set(['solicitante', 'suprimentos', 'admin']);
+  const PAPEIS = new Set(['solicitante', 'suprimentos', 'gestor', 'admin']);
   const PRIOS = new Set(['ALTA', 'MEDIA', 'BAIXA']);
-  const RECEB = new Set(['total', 'parcial', 'defeito']);
+  const RECEB = new Set(['total', 'parcial', 'defeito', 'nao_chegou']);
   const NUMS = ['qtd', 'preco', 'oc_valor', 'oc_qtd', 'item_rc', 'nota'];
-  const DATAS = ['criado', 'atualizado', 'precisa', 'data_rc', 'data_oc', 'prev', 'data_rec', 'pend_em', 'retornou_em', 'avaliada_em'];
+  const DATAS = ['criado', 'atualizado', 'precisa', 'data_rc', 'data_oc', 'prev', 'data_rec', 'pend_em', 'retornou_em', 'avaliada_em', 'data_fat', 'sla_ini', 'sla_ped_ini'];
   const LOGICOS = ['cancelada', 'ativo', 'trocar'];
   let descartados = 0;
   const num = (v) => (typeof v === 'number' && Number.isFinite(v) && Math.abs(v) < 1e12 ? v : null);
@@ -71,9 +72,12 @@ const Higiene = (() => {
       if (!PAPEIS.has(u.papel)) u.papel = 'solicitante';
       return u;
     });
-    for (const [k, nome] of [['departamentos', 'nome'], ['centros', 'codigo'], ['unidades', 'sigla'], ['motivos', 'nome']]) {
+    for (const [k, nome] of [['departamentos', 'nome'], ['centros', 'codigo'], ['unidades', 'sigla'], ['motivos', 'nome'],
+      ['contas', 'codigo'], ['custos', 'codigo'], ['coordenadores', 'nome']]) {
       c[k] = (Array.isArray(c[k]) ? c[k] : []).filter((x) => x && typeof x === 'object').map((x) => campos(x)).filter((x) => ok(!!x[nome]));
     }
+    c.sap_colunas = Array.isArray(c.sap_colunas) ? c.sap_colunas.filter((x) => typeof x === 'string' && /^[a-z]{1,20}$/.test(x)) : null;
+    c.sap_cabecalho = c.sap_cabecalho === true;
     const p = c.parametros && typeof c.parametros === 'object' ? c.parametros : {};
     c.parametros = Object.fromEntries(Object.entries(p).filter(([, v]) => num(v) != null && v > 0 && v < 1000));
     return c;
@@ -86,12 +90,14 @@ const Higiene = (() => {
       return m;
     });
   }
+  const materiais = (ms) => (Array.isArray(ms) ? ms : []).filter((m) => m && typeof m === 'object' && !Array.isArray(m)).map((m) => campos(m)).filter((m) => ok(!!m.codigo));
   function limpar(caminho, dado) {
     const antes = descartados;
     let out = dado;
     if (/^s\//.test(caminho)) out = (Array.isArray(dado) ? dado : []).map(sol).filter(Boolean);
     else if (caminho === 'cadastros.json.enc') out = cadastros(dado);
     else if (caminho === 'montagens.json.enc') out = montagens(dado);
+    else if (caminho === 'materiais.json.enc') out = materiais(dado);
     if (descartados > antes) console.warn(`${caminho}: ${descartados - antes} registro(s) fora do formato foram ignorados.`);
     return out;
   }
@@ -118,7 +124,7 @@ const Loja = (() => {
   const espera = (ms) => new Promise((r) => setTimeout(r, ms));
   const cifrado = (p) => p.endsWith('.enc');
   // só estes arquivos são lidos; qualquer outro que apareça no ramo é ignorado
-  const CAMINHO_OK = /^(chaves\.json|cadastros\.json\.enc|montagens\.json\.enc|s\/\d{4}-\d{2}\.json\.enc)$/;
+  const CAMINHO_OK = /^(chaves\.json|cadastros\.json\.enc|montagens\.json\.enc|materiais\.json\.enc|s\/\d{4}-\d{2}\.json\.enc)$/;
 
   async function req(url, opt = {}) {
     const headers = { Accept: 'application/vnd.github+json', ...(opt.headers || {}) };
@@ -277,6 +283,7 @@ const Dados = (() => {
   const CAD = 'cadastros.json.enc';
   const MONT = 'montagens.json.enc';
   const CHAVES = 'chaves.json';
+  const MAT = 'materiais.json.enc';
   const fatia = (iso) => `s/${iso.slice(0, 7)}.json.enc`;
 
   function todas() {
@@ -307,7 +314,8 @@ const Dados = (() => {
 
   return {
     id,
-    cad: () => Loja.dado(CAD) || { usuarios: [], departamentos: [], centros: [], unidades: [], motivos: [], parametros: {} },
+    cad: () => Loja.dado(CAD) || { usuarios: [], departamentos: [], centros: [], unidades: [], motivos: [], contas: [], custos: [], coordenadores: [], parametros: {} },
+    materiais: () => Loja.dado(MAT) || [],
     montagens: () => Loja.dado(MONT) || [],
     chaves: () => Loja.dado(CHAVES) || {},
     todas: () => indice().lista,
@@ -341,6 +349,7 @@ const Dados = (() => {
       }
     },
     alterarCad: (fn) => Loja.gravar(CAD, (c) => { fn(c); return c; }),
+    alterarMateriais: (fn) => Loja.gravar(MAT, (m) => fn(m || [])),
     alterarMontagens: (fn) => Loja.gravar(MONT, (m) => fn(m || [])),
     alterarChaves: (fn) => Loja.gravar(CHAVES, (c) => { const x = c || {}; fn(x); return x; }),
   };

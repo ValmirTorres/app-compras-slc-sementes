@@ -92,18 +92,18 @@ Para criar o login de alguém, ou gerar senha nova para quem esqueceu (inclusive
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\ferramentas\acesso.ps1 -RepoDados DONO/app-compras-dados -Email pessoa@empresa -Nome "Nome da Pessoa" -Papel admin
 ```
-- `-Papel`: `admin` (vê tudo), `suprimentos` (comprador) ou `solicitante`. Depois dá para mudar em **Pessoas e acessos**.
+- `-Papel`: `admin` (vê tudo), `suprimentos` (comprador), `gestor` (só consulta: gerencial, painel, pendências e histórico) ou `solicitante`. Depois dá para mudar em **Pessoas e acessos**.
 - Para corrigir o e-mail de alguém sem perder o histórico, use `-Email antigo@empresa -NovoEmail certo@empresa`. O login antigo deixa de valer.
 - O script mostra a senha provisória numa linha sozinha. Copie só os caracteres; a pessoa troca no primeiro acesso.
 
 ## Ver o app como comprador ou solicitante
 
-Quem é administrador tem, no menu do usuário (a bolinha com as iniciais), a opção **Ver o app como**: Administrador, Comprador ou Solicitante.
+Quem é administrador tem, no menu do usuário (a bolinha com as iniciais), a opção **Ver o app como**: Administrador, Comprador, Gestor ou Solicitante.
 Só muda a tela: o que for feito continua registrado no nome de quem está logado. Uma faixa amarela avisa quando o modo está ligado.
 
 ## Planilhas
 
-**Solicitante: vários itens de uma vez.** Em *Nova solicitação*, use **Importar itens de uma planilha** (.xlsx ou .csv). **Baixar o modelo** traz as colunas: item, quantidade, unidade, conteúdo da embalagem, preço estimado, especificação, marca, código SAP e link. Cada linha vira um item do formulário; ao enviar, cada item vira uma solicitação. Até 100 itens por vez. Unidades que o app não conhece, quantidades vazias e links inválidos aparecem como aviso para corrigir antes de enviar.
+**Solicitante: vários itens de uma vez.** Em *Nova solicitação*, use **Importar itens de uma planilha** (.xlsx ou .csv). **Baixar o modelo** traz as colunas: grupo de material, item, quantidade, unidade, conteúdo da embalagem, preço estimado, especificação, marca, código SAP e link. Cada linha vira um item do formulário; ao enviar, cada item vira uma solicitação. Até 100 itens por vez. **Cada planilha leva um grupo de material só**: o grupo vem do código SAP ou, sem código, da coluna “Grupo de material”. Se houver mistura, a planilha inteira é recusada e o app mostra em que linhas está cada grupo. Unidades que o app não conhece, quantidades vazias e links inválidos aparecem como aviso para corrigir antes de enviar.
 
 **Comprador: relatório de pedidos do SAP.** Em *Compras*, use **Importar pedidos do SAP** com a lista de pedidos exportada do SAP (ME2N) em .xlsx. O app:
 - liga cada linha à solicitação pelo número da RC e do item da RC;
@@ -113,7 +113,31 @@ Só muda a tela: o que for feito continua registrado no nome de quem está logad
 
 O valor do pedido aparece no detalhe da solicitação ao lado do valor estimado, com a diferença, e o **Painel** mostra o total estimado nas RCs, o total dos pedidos e os maiores aumentos e economias. Pedidos em outra moeda ficam fora da comparação. O valor também pode ser lançado à mão no formulário do pedido.
 
+**Excel.** Em *Compras*, cada etapa tem um botão que baixa as linhas da tela em .xlsx, com os filtros escolhidos: o que falta abrir RC, o que falta comprar, o que falta chegar. *Pendências por pessoa*, *Gerencial* e *Histórico* também.
+
 O relatório é lido no navegador: ele não é enviado a lugar nenhum, só o resultado vai para os dados cifrados.
+
+## Regras do fluxo
+
+- **Prazo mínimo por prioridade**, em dias corridos: Baixa 60, Média 30, Alta 10 (mudam em *Cadastros*). O calendário não aceita data antes disso. Só o comprador libera, com justificativa, que fica no histórico.
+- **Coordenador que solicitou** é obrigatório, escolhido da lista de *Cadastros*. Não é uma aprovação.
+- **Devolvida**, o prazo do comprador para. Quando o solicitante reenvia, recomeça do zero. Se o próprio comprador encerra a devolução, só os dias parados são descontados.
+- **Entregue/faturado** é marcado pelo comprador. Só então o solicitante confirma o recebimento; ele vê o aviso ao abrir o app. O app não tem servidor, então não manda e-mail sozinho: o botão **Avisar por e-mail** abre a mensagem pronta no e-mail do comprador. Se o solicitante diz que não chegou, veio faltando ou com defeito, a compra volta para o comprador.
+- **Já foi comprado?** Para o solicitante, ter RC aparece como “Ainda não comprado”. “Comprado” só depois do pedido emitido.
+
+## Conta contábil, centro de custo e cópia para o SAP
+
+- O **código SAP** diz a conta e o grupo (*Cadastros → Materiais*). A **fazenda e o departamento** dizem o centro de custo (*Cadastros → Centros de custo*). O comprador pode trocar os dois na solicitação; só a troca é gravada, o resto acompanha o cadastro.
+- As bases de materiais, contas, centros de custo e coordenadores entram por planilha, com modelo para baixar. Quem já existe é atualizado; ninguém é apagado.
+- As **colunas da cópia para o SAP** são escolhidas em *Cadastros → Cópia para o SAP*, na ordem da tela da ME51N.
+- Enquanto os dados reais não chegam, `python -E -P ferramentas/compras.py cadastros-demo --repo DONO/app-compras-dados` enche esses cadastros com dados fictícios. Ele não troca nada que já esteja preenchido.
+
+## Painéis
+
+- **Meu painel** (solicitante): quantas abriu, em andamento, ainda não compradas, a entregar e recebidas.
+- **Pendências por pessoa** (comprador e gestor): o que falta de cada solicitante ou coordenador, em que etapa está.
+- **Gerencial** (comprador e gestor): gasto por centro de custo, cultura, área e conta, do maior para o menor ou o contrário. O gasto é o valor dos pedidos emitidos, no mês da emissão; pedidos em outra moeda ficam de fora.
+- **PDF**: em cada painel, só os indicadores ou o painel todo. O navegador abre a impressão; escolha “Salvar como PDF”.
 
 ## Painel
 
@@ -205,8 +229,9 @@ Para facilitar o dia a dia:
 - `fonte/armazenamento.js`: o GitHub como banco de dados (leitura incremental, gravação com reaplicação em conflito).
 - `fonte/regras.js`: status, prazos, urgência e permissões.
 - `fonte/app.js`: telas do solicitante, do comprador, painel, histórico e administração.
-- `fonte/planilhas.js`: leitura de .xlsx e .csv no navegador, sem bibliotecas.
+- `fonte/planilhas.js`: leitura de .xlsx e .csv e criação de .xlsx no navegador, sem bibliotecas.
 - `fonte/importacoes.js`: importação de itens e do relatório de pedidos do SAP; estimado x pedido.
+- `fonte/gestao.js`: conta e centro de custo, entregue/faturado, cópia para o SAP, Excel, PDF, painéis e bases de cadastro.
 - `fonte/inicio.js`: inicia o app depois que todo o código foi carregado.
 - `fonte/app.css`: identidade visual SLC Sementes, com tema claro e escuro.
 - `ferramentas/compras.py`: migração, base fictícia, construção, envio, acessos, troca da chave, auditoria, conferência e servidor de teste.

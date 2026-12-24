@@ -37,6 +37,7 @@ PESSOAS = [
     ("Lúcia Ferraz", "lucia@exemplo.com", "Mecânica de Máquinas Agrícolas", "Produção Algodão", ["PN01", "M001"]),
     ("Bruno Saldanha", "bruno@exemplo.com", "Encarregado de Campo", "Crotalária", ["PG06"]),
 ]
+GESTOR = ("Gustavo Reis", "gestor@exemplo.com", "Gerente da área")
 COMPRADORA = ("Beatriz Lima", "compras@exemplo.com", "Compradora da área")
 ADMIN = ("Admin Exemplo", "admin@exemplo.com", "Administração do app")
 
@@ -107,8 +108,75 @@ def valor_pedido(s: dict) -> dict:
     return {"oc_valor": round(unit * s["qtd"], 2), "oc_moeda": "BRL", "oc_qtd": s["qtd"]}
 
 
+# ------------------------------------------------------------------ contas, centros de custo, materiais e coordenadores (tudo inventado)
+CONTAS = [("4110201", "Material de laboratório"), ("4110305", "Peças e manutenção de máquinas"), ("4110410", "Combustíveis e lubrificantes"),
+          ("4110512", "Embalagens"), ("4110607", "EPI e uniformes"), ("4110703", "Material de escritório"),
+          ("4110809", "Copa e cozinha"), ("4110915", "Equipamentos de informática"), ("4111022", "Ferramentas e material de campo")]
+# (código, nome, área, cultura, fazenda, departamento)
+CUSTOS = [("10101001", "Laboratório de sementes", "Laboratório", "Todas as culturas", "LAS", "LAS"),
+          ("10102001", "Algodão Pantanal", "Produção de campo", "Algodão", "PN01", "Produção Algodão"),
+          ("10102002", "Algodão Planalto", "Produção de campo", "Algodão", "PN02", "Produção Algodão"),
+          ("10103001", "Oficina central", "Manutenção", "Todas as culturas", "M001", None),
+          ("10104001", "Beneficiamento de brachiaria", "Beneficiamento", "Brachiaria", "PY02", "Beneficiamento"),
+          ("10104002", "Ensaque de brachiaria", "Beneficiamento", "Brachiaria", "PY02", "Brachiaria"),
+          ("10102003", "Brachiaria Paiaguás", "Produção de campo", "Brachiaria", "PG04", "Brachiaria"),
+          ("10102004", "Soja sementes", "Produção de campo", "Soja", "PS08", "Produção Soja"),
+          ("10102005", "Sorgo Pamplona", "Produção de campo", "Sorgo", "PG05", "Sorgo"),
+          ("10102006", "Crotalária Parnaíba", "Produção de campo", "Crotalária", "PG06", "Crotalária"),
+          ("10109001", "Administrativo", "Administrativo", "Todas as culturas", "MATRIZ", None)]
+COORDENADORES = {"LAS": "Helena Duarte", "Produção Algodão": "Otávio Freitas", "Beneficiamento": "Renata Queiroz", "Brachiaria": "Renata Queiroz",
+                 "Produção Soja": "Sérgio Valença", "ADM": "Tânia Moreira", "Sorgo": "Sérgio Valença", "Crotalária": "Otávio Freitas"}
+GRUPOS = {
+    ("Material de laboratório", "4110201"): ["Álcool 70%", "Ponteira 1000 µL", "Placa de Petri descartável", "Béquer 250 mL", "Papel germitest", "Termo-higrômetro digital"],
+    ("Peças de máquinas", "4110305"): ["Correia em V B-62", "Rolamento 6205", "Filtro de ar da colhedora", "Mangueira hidráulica 1/2\"", "Peneira de tela 5 mm", "Lâmina de roçadeira"],
+    ("Lubrificantes", "4110410"): ["Óleo hidráulico ISO 68", "Graxa EP2", "Óleo 2 tempos"],
+    ("Embalagens", "4110512"): ["Big bag 1000 kg", "Saco de ráfia 25 kg", "Fita de arquear 13 mm", "Saco valvulado 20 kg", "Saco de algodão para amostra"],
+    ("EPI", "4110607"): ["Luvas nitrílicas tam. M", "Luva de vaqueta", "Bota de PVC cano longo", "Protetor auricular tipo plug"],
+    ("Escritório", "4110703"): ["Papel A4 75 g", "Toner HP 85A", "Etiqueta adesiva térmica"],
+    ("Copa e cozinha", "4110809"): ["Café em grão"],
+    ("Informática", "4110915"): ["Headset USB"],
+    ("Ferramentas e campo", "4111022"): ["Bandeirola de marcação", "Tesoura de poda", "Trena 50 m", "Pá de bico", "Lona de secagem 10 x 20 m"],
+}
+
+
+def completar_cadastros(cad: dict) -> bool:
+    """Põe contas, centros de custo e coordenadores fictícios nos cadastros que ainda estão vazios."""
+    novos = {"contas": [{"codigo": c, "nome": n, "ativo": True} for c, n in CONTAS],
+             "custos": [{"codigo": c, "descricao": n, "area": a, "cultura": k, "centro": f, "dep": d, "ativo": True} for c, n, a, k, f, d in CUSTOS],
+             "coordenadores": [{"nome": n, "ativo": True} for n in sorted(set(COORDENADORES.values()))]}
+    mudou = False
+    for k, v in novos.items():
+        if not cad.get(k):
+            cad[k] = v
+            mudou = True
+    return mudou
+
+
+def materiais(solicitacoes: list) -> list:
+    """Um material por item do catálogo fictício. O código é o que as solicitações já usam; os outros são sorteados."""
+    usados = {s["titulo"]: s["sap"] for s in solicitacoes if s.get("sap") and str(s.get("id", "")).startswith("s_d")}
+    return [{"codigo": usados.get(t) or str(random.Random(f"sap:{t}").randint(20_000_000, 29_999_999)), "descricao": t, "grupo": g, "conta": c}
+            for (g, c), itens in GRUPOS.items() for t in itens]
+
+
+def completar_solicitacao(s: dict, por_titulo: dict, hoje: date) -> bool:
+    """Coordenador, código SAP (só em quem já tem RC) e data de entrega/faturamento nas solicitações fictícias."""
+    if not str(s.get("id", "")).startswith("s_d") or s.get("coord"):
+        return False
+    r = random.Random(f"gestao:{s['id']}")
+    s["coord"] = COORDENADORES.get(s["dep"], "Tânia Moreira")
+    m = por_titulo.get(s["titulo"])
+    if m and s.get("rc") and not s.get("sap") and r.random() < 0.9:  # algumas ficam sem código, como na vida real
+        s["sap"] = m["codigo"]
+    if s.get("oc") and s.get("data_rec") and s.get("rec") == "total":
+        s["data_fat"] = max(s.get("data_oc") or "", (date.fromisoformat(s["data_rec"][:10]) - timedelta(days=r.randint(0, 3))).isoformat())
+    elif s.get("oc") and not s.get("rec") and not s.get("cancelada") and s.get("prev") and s["prev"] <= hoje.isoformat():
+        s["data_fat"] = min(hoje, max(date.fromisoformat(s["prev"]), date.fromisoformat(s["data_oc"]))).isoformat()
+    return True
+
+
 def gerar(hoje: date | None = None, semente: int = 2026):
-    """Devolve (cadastros, montagens, fatias por mês, pessoas que recebem acesso)."""
+    """Devolve (cadastros, montagens, fatias por mês, pessoas que recebem acesso, materiais)."""
     rnd = random.Random(semente)
     hoje = hoje or date.today()
     tipico = {"ALTA": 10, "MEDIA": 25, "BAIXA": 35}
@@ -121,7 +189,8 @@ def gerar(hoje: date | None = None, semente: int = 2026):
             "papel": "suprimentos", "ativo": True, "trocar": False}
     adm = {"id": "u_a1", "nome": ADMIN[0], "email": ADMIN[1], "cargo": ADMIN[2], "dep": "ADM", "papel": "admin",
            "ativo": True, "trocar": False}
-    usuarios += [comp, adm]
+    gest = {"id": "u_g1", "nome": GESTOR[0], "email": GESTOR[1], "cargo": GESTOR[2], "dep": "ADM", "papel": "gestor", "ativo": True, "trocar": False}
+    usuarios += [comp, adm, gest]
     # códigos SAP fictícios: alguns materiais já têm cadastro
     sap = {t[0]: (str(rnd.randint(10_000_000, 19_999_999)) if rnd.random() < 0.6 else None)
            for itens in CATALOGO.values() for t in itens}
@@ -292,4 +361,8 @@ def gerar(hoje: date | None = None, semente: int = 2026):
         "motivos": [{"nome": n, "ativo": True} for n in MOTIVOS],
         "parametros": {},
     }
-    return cad, montagens, dict(fatias), [u for u in usuarios if u["ativo"]]
+    completar_cadastros(cad)
+    mats = materiais(todas)
+    for s in todas:
+        completar_solicitacao(s, {m["descricao"]: m for m in mats}, hoje)
+    return cad, montagens, dict(fatias), [u for u in usuarios if u["ativo"]], mats

@@ -34,6 +34,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections import defaultdict
+from datetime import date
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -50,7 +51,7 @@ GITHUB_RAW = "https://raw.githubusercontent.com"
 # O texto e o autor de cada commit são públicos: nada de e-mail, pessoa, RC ou pedido (o GitHub usaria o dono do token).
 MSG = "Atualiza dados"
 AUTOR = {"name": "App Compras", "email": "app@example.com"}
-CAMINHO_DADO = re.compile(r"^(chaves\.json|cadastros\.json\.enc|montagens\.json\.enc|s/\d{4}-\d{2}\.json\.enc|anexos/a_[a-z0-9]+\.enc)$")
+CAMINHO_DADO = re.compile(r"^(chaves\.json|cadastros\.json\.enc|montagens\.json\.enc|materiais\.json\.enc|s/\d{4}-\d{2}\.json\.enc|anexos/a_[a-z0-9]+\.enc)$")
 
 
 # ------------------------------------------------------------------ criptografia (igual a fonte/cripto.js)
@@ -130,7 +131,7 @@ def chave_mestra(pasta: Path, criar: bool = False) -> tuple[bytes, str]:
     return k, sal
 
 
-def gravar_base(pasta: Path, k: bytes, sal: str, cad: dict, montagens: list, fatias: dict, acessos: list) -> Path:
+def gravar_base(pasta: Path, k: bytes, sal: str, cad: dict, montagens: list, fatias: dict, acessos: list, materiais: list | None = None) -> Path:
     """Escreve os arquivos cifrados em <pasta>/dados, prontos para 'enviar' ou para o servidor de teste."""
     dados = pasta / "dados"
     if dados.exists():
@@ -142,6 +143,8 @@ def gravar_base(pasta: Path, k: bytes, sal: str, cad: dict, montagens: list, fat
 
     escrever("cadastros.json.enc", cad)
     escrever("montagens.json.enc", montagens)
+    if materiais:
+        escrever("materiais.json.enc", materiais)
     for mes, lista in fatias.items():
         escrever(f"s/{mes}.json.enc", lista)
     chaves = {}
@@ -177,7 +180,7 @@ def demo(a):
     if not a.admin_email and not os.environ.get("COMPRAS_SENHA_TESTE"):
         sys.exit("Informe --admin-email (para publicar) ou defina COMPRAS_SENHA_TESTE (para testar localmente).")
     pasta, k, sal = _preparar_pasta(a)
-    cad, montagens, fatias, pessoas = base_demo.gerar()
+    cad, montagens, fatias, pessoas, mats = base_demo.gerar()
     # contas fictícias só ganham senha quando há senha de teste; publicado, só o administrador entra
     acessos = [(u, _senha_teste()) for u in pessoas] if os.environ.get("COMPRAS_SENHA_TESTE") else []
     admin = None
@@ -189,7 +192,7 @@ def demo(a):
                  "dep": None, "papel": "admin", "ativo": True, "trocar": True}
         cad["usuarios"].append(admin)
         acessos.append((admin, senha_aleatoria()))
-    dados = gravar_base(pasta, k, sal, cad, montagens, fatias, acessos)
+    dados = gravar_base(pasta, k, sal, cad, montagens, fatias, acessos, mats)
     print(f"Base fictícia: {sum(map(len, fatias.values()))} solicitações, {len(acessos)} com acesso. Dados cifrados em {dados}")
     for u, _ in acessos:
         if u is not admin:
@@ -342,7 +345,7 @@ def construir(a):
         print("Usando o token que já estava na página atual.")
     if not token:
         sys.exit("Defina a variável de ambiente COMPRAS_TOKEN com o token do GitHub (só para esta janela do terminal).")
-    js = "\n".join((FONTE / f).read_text(encoding="utf-8") for f in ("armazenamento.js", "regras.js", "planilhas.js", "app.js", "importacoes.js", "inicio.js"))
+    js = "\n".join((FONTE / f).read_text(encoding="utf-8") for f in ("armazenamento.js", "regras.js", "planilhas.js", "app.js", "importacoes.js", "gestao.js", "inicio.js"))
     pacote = cifrar_json(k, {"js": js, "config": {"token": token}}, AAD_PACOTE)
     publico = {"repo": a.repo, "ramo": a.ramo, "api": a.api, "raw": a.raw, "sal": sal, "inatividade": INATIVIDADE_MIN}
 
@@ -515,8 +518,10 @@ def _ler_arquivo_gh(base, caminho, ramo, token):
 
 
 def _gravar_arquivo_gh(base, caminho, ramo, token, obj, sha):
-    corpo = {"message": MSG, "author": AUTOR, "committer": AUTOR, "branch": ramo, "sha": sha,
+    corpo = {"message": MSG, "author": AUTOR, "committer": AUTOR, "branch": ramo,
              "content": base64.b64encode(json.dumps(obj, separators=(",", ":")).encode()).decode()}
+    if sha:  # sem sha: arquivo novo
+        corpo["sha"] = sha
     st, r = _gh("PUT", f"{base}/contents/{caminho}", token, corpo)
     if st not in (200, 201):
         sys.exit(f"Não consegui gravar {caminho}: {st} {r}. Rode de novo.")
@@ -576,7 +581,7 @@ def acesso(a):
     if dados.exists():
         (dados / "chaves.json").write_text(json.dumps(chaves, indent=1), encoding="utf-8")
 
-    papel = {"admin": "Administrador", "suprimentos": "Comprador", "solicitante": "Solicitante"}[u["papel"]]
+    papel = {"admin": "Administrador", "suprimentos": "Comprador", "gestor": "Gestor", "solicitante": "Solicitante"}[u["papel"]]
     print(f"\nLogin pronto: {u['nome']} ({papel})")
     print(f"E-mail:          {email}")
     print(f"Senha provisória (copie só os caracteres, sem espaços; é trocada no primeiro acesso):")
@@ -711,9 +716,56 @@ def valores_demo(a):
     print(f"\nPronto: {total} solicitações fictícias ganharam valor de pedido.")
 
 
+# ------------------------------------------------------------------ cadastros-demo (contas, centros de custo, materiais e coordenadores fictícios)
+def cadastros_demo(a):
+    """Enche os cadastros novos com dados fictícios enquanto os reais não chegam. Não troca nada que já esteja preenchido
+    e só mexe nas solicitações da base de demonstração (id s_d...). O token vem de COMPRAS_TOKEN ou da página já publicada."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import demo as base_demo  # noqa: PLC0415
+    k, _ = chave_mestra(Path(a.pasta).resolve())
+    token = os.environ.get("COMPRAS_TOKEN", "").strip() or _token_da_pagina(k, Path(a.pagina).resolve())
+    if not token:
+        sys.exit("Defina a variável de ambiente COMPRAS_TOKEN.")
+    base = f"{a.api}/repos/{a.repo}"
+    st, ref = _gh("GET", f"{base}/git/ref/heads/{a.ramo}", token)
+    if st != 200:
+        sys.exit(f"Não achei o ramo '{a.ramo}' em {a.repo}: {st} {ref}")
+    st, arv = _gh("GET", f"{base}/git/trees/{ref['object']['sha']}?recursive=1", token)
+    if st != 200:
+        sys.exit(f"Não consegui listar os arquivos: {st} {arv}")
+    arquivos = {x["path"] for x in arv["tree"]}
+    lidos = {}
+    for caminho in sorted(p for p in arquivos if re.fullmatch(r"s/\d{4}-\d{2}\.json\.enc", p)):
+        obj, sha = _ler_arquivo_gh(base, caminho, a.ramo, token)
+        lidos[caminho] = (decifrar_json(k, obj, aad_arquivo(caminho)), sha)
+
+    caminho = "cadastros.json.enc"
+    obj, sha = _ler_arquivo_gh(base, caminho, a.ramo, token)
+    cad = decifrar_json(k, obj, aad_arquivo(caminho))
+    if base_demo.completar_cadastros(cad):
+        _gravar_arquivo_gh(base, caminho, a.ramo, token, cifrar_json(k, cad, aad_arquivo(caminho)), sha)
+        print("Contas, centros de custo e coordenadores fictícios incluídos.")
+    caminho = "materiais.json.enc"
+    if caminho in arquivos:
+        obj, _ = _ler_arquivo_gh(base, caminho, a.ramo, token)
+        mats = decifrar_json(k, obj, aad_arquivo(caminho))
+    else:
+        mats = base_demo.materiais([s for lista, _ in lidos.values() for s in lista])
+        _gravar_arquivo_gh(base, caminho, a.ramo, token, cifrar_json(k, mats, aad_arquivo(caminho)), None)
+        print(f"{len(mats)} materiais fictícios incluídos.")
+    por_titulo = {m.get("descricao"): m for m in mats}
+    total = 0
+    for caminho, (lista, sha) in lidos.items():
+        n = sum(base_demo.completar_solicitacao(s, por_titulo, date.today()) for s in lista)
+        if n:
+            _gravar_arquivo_gh(base, caminho, a.ramo, token, cifrar_json(k, lista, aad_arquivo(caminho)), sha)
+            total += n
+    print(f"Pronto: {total} solicitações fictícias completadas.")
+
+
 # ------------------------------------------------------------------ auditoria (o que mudou nos dados, e se foi pelo app)
 CAMPOS_VIGIADOS = ("por", "qtd", "preco", "titulo", "un", "rc", "item_rc", "oc", "oc_valor", "oc_moeda", "forn",
-                   "rec", "data_rec", "nota", "cancelada", "centro", "cobrar", "dep")
+                   "rec", "data_rec", "nota", "cancelada", "centro", "cobrar", "dep", "coord", "data_fat", "conta", "cc", "precisa", "prio", "sla_ini", "sla_ped_ini")
 
 
 def _git(pasta: Path, *args: str) -> str:
@@ -1069,7 +1121,7 @@ def main():
     ac.add_argument("--repo", required=True, help="dono/nome do repositório de DADOS")
     ac.add_argument("--email", required=True)
     ac.add_argument("--nome")
-    ac.add_argument("--papel", choices=["admin", "suprimentos", "solicitante"])
+    ac.add_argument("--papel", choices=["admin", "suprimentos", "gestor", "solicitante"])
     ac.add_argument("--dep")
     ac.add_argument("--novo-email", help="troca o e-mail da pessoa (mantém o histórico; gera senha provisória para o novo)")
     ac.add_argument("--ramo", default="dados")
@@ -1087,6 +1139,13 @@ def main():
     vd.add_argument("--ramo", default="dados")
     vd.add_argument("--api", default=GITHUB_API)
     vd.set_defaults(f=valores_demo)
+
+    cd = sub.add_parser("cadastros-demo", help="enche contas, centros de custo, materiais e coordenadores com dados fictícios")
+    cd.add_argument("--repo", required=True, help="dono/nome do repositório de DADOS")
+    cd.add_argument("--ramo", default="dados")
+    cd.add_argument("--api", default=GITHUB_API)
+    cd.add_argument("--pagina", default=str(RAIZ / "index.html"), help="página publicada de onde sai o token, se COMPRAS_TOKEN não estiver definido")
+    cd.set_defaults(f=cadastros_demo)
 
     au = sub.add_parser("auditoria", help="lista mudanças de perfil, acesso e dados feitas fora do app (lê o histórico do ramo de dados)")
     au.add_argument("--repo", help="dono/nome do repositório de DADOS (público; não precisa de token)")

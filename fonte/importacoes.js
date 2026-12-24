@@ -67,29 +67,29 @@ function totaisPainel(lista) {
 function secaoTotais(T) {
   const dif = r2(T.comp.ped - T.comp.est);
   const exec = T.ped(T.comOc);
-  const kpi = (l, v, s, cls = '', box = '') => `<div class="card kpi ${box}"><div class="l">${l}</div><div class="v ${cls}">${v}</div><div class="s">${s}</div></div>`;
+  const caixa = (l, v, s, cls = '', box = '') => `<div class="card kpi ${box}"><div class="l">${l}</div><div class="v ${cls}">${v}</div><div class="s">${s}</div></div>`;
   const etapas = [
     ['Solicitado', 'todas as solicitações não canceladas', T.validas, false],
     ['Em RC', 'já incluídas numa requisição no SAP', T.comRc, false],
     ['Com pedido (OC)', 'o comprador já emitiu o pedido', T.comOc, true],
-    ['Entregue', 'recebidas por quem pediu', T.entregues, true],
+    ['Recebido', 'confirmado por quem pediu', T.entregues, true],
   ].map(([n, d, xs, ex]) => ({ n, d, qtd: xs.length, est: T.est(xs), ped: ex ? T.ped(xs) : 0, ex,
     semEst: ex ? T.ped(xs.filter((s) => R.valor(s) == null)) : 0 }));
   const maxV = Math.max(1, ...etapas.map((e) => Math.max(e.est, e.ped)));
   const barra = (v, cls) => `<span class="b ${cls}"><i style="width:${((100 * v) / maxV).toFixed(1)}%"></i></span>`;
-  return `<section class="sect"><h2 class="sr">Números do período</h2>
+  return `<section class="sect" data-ind><h2 class="sr">Números do período</h2>
   <div class="kpis">
-    ${kpi('Solicitações', T.total, `${T.andamento} em andamento · ${plural(T.canceladas, 'cancelada', 'canceladas')}`)}
-    ${kpi('RCs criadas', T.rcs, `${plural(T.comRc.length, 'item', 'itens')} em requisição`)}
-    ${kpi('Pedidos (OC) emitidos', T.ocs, `${plural(T.comOc.length, 'item', 'itens')} com pedido`)}
-    ${kpi('Entregues', T.entregues.length, `${pctTxt(T.entregues.length, T.validas.length)} das solicitações`)}
+    ${caixa('Solicitações', T.total, `${T.andamento} em andamento · ${plural(T.canceladas, 'cancelada', 'canceladas')}`)}
+    ${caixa('RCs criadas', T.rcs, `${plural(T.comRc.length, 'item', 'itens')} em requisição`)}
+    ${caixa('Pedidos (OC) emitidos', T.ocs, `${plural(T.comOc.length, 'item', 'itens')} com pedido`)}
+    ${caixa('Entregues', T.entregues.length, `${pctTxt(T.entregues.length, T.validas.length)} das solicitações`)}
   </div>
   <div class="kpis" style="margin-top:20px">
-    ${kpi('Valor solicitado', moeda(T.est(T.validas)), `estimado por quem pediu${T.semPreco ? ` · ${plural(T.semPreco, 'item sem preço', 'itens sem preço')}` : ''}`, 'sm')}
-    ${kpi('Valor executado', moeda(exec), `soma dos pedidos emitidos${T.semValorOc ? ` · ${plural(T.semValorOc, 'pedido sem valor', 'pedidos sem valor')}` : ''}${T.outraMoeda ? ` · ${T.outraMoeda} em outra moeda` : ''}`, 'sm', 'hero')}
-    ${kpi(dif > 0 ? 'Executado acima do solicitado' : dif < 0 ? 'Economia sobre o solicitado' : 'Solicitado x executado', T.comp.n ? `${dif > 0 ? '+' : dif < 0 ? '−' : ''}${moeda(Math.abs(dif))}` : '—',
+    ${caixa('Valor solicitado', moeda(T.est(T.validas)), `estimado por quem pediu${T.semPreco ? ` · ${plural(T.semPreco, 'item sem preço', 'itens sem preço')}` : ''}`, 'sm')}
+    ${caixa('Valor executado', moeda(exec), `soma dos pedidos emitidos${T.semValorOc ? ` · ${plural(T.semValorOc, 'pedido sem valor', 'pedidos sem valor')}` : ''}${T.outraMoeda ? ` · ${T.outraMoeda} em outra moeda` : ''}`, 'sm', 'hero')}
+    ${caixa(dif > 0 ? 'Executado acima do solicitado' : dif < 0 ? 'Economia sobre o solicitado' : 'Solicitado x executado', T.comp.n ? `${dif > 0 ? '+' : dif < 0 ? '−' : ''}${moeda(Math.abs(dif))}` : '—',
       T.comp.n ? `${pctTxt(Math.abs(dif), T.comp.est)} ${dif >= 0 ? 'acima' : 'abaixo'} · em ${plural(T.comp.n, 'item', 'itens')} com os dois valores` : 'nenhum item com estimado e pedido', `sm ${dif > 0 ? 'mais' : dif < 0 ? 'menos' : ''}`)}
-    ${kpi('Valor já entregue', moeda(T.ped(T.entregues)), 'valor dos pedidos já recebidos', 'sm')}
+    ${caixa('Valor já entregue', moeda(T.ped(T.entregues)), 'valor dos pedidos já recebidos', 'sm')}
   </div>
   <section class="card pad" style="margin-top:20px"><h2>Do pedido à entrega</h2>
     <p class="muted small" style="margin-top:6px">Quantos itens chegaram a cada etapa e quanto dinheiro eles representam. <b>Solicitado</b> é o preço estimado por quem pediu; <b>executado</b> é o valor do pedido (OC), lançado à mão ou pelo relatório do SAP. Itens sem preço estimado entram no executado, mas não no solicitado; por isso a diferença justa é a do quadro acima, que compara só itens com os dois valores.</p>
@@ -114,12 +114,11 @@ function secaoMovimentado(T) {
     x.v += v; x.n++;
   }
   const porMes = Object.entries(meses).sort().slice(-12);
-  const maxMes = Math.max(1, ...porMes.map(([, v]) => v));
   const top = Object.entries(forn).sort((a, b) => b[1].v - a[1].v).slice(0, 6);
   const vazio = '<p class="muted" style="margin-top:16px">Ainda não há pedidos com valor no período. Lance o valor no pedido ou use <b>Importar pedidos do SAP</b>, em <a href="#/compras">Compras</a>.</p>';
   return `<div class="grid2 sect">
     <section class="card pad"><h2>Valor executado por mês</h2><p class="muted small" style="margin-top:6px">Soma dos pedidos, em reais, pelo mês em que foram emitidos.</p>
-      ${porMes.length ? `<div class="cols val" role="img" aria-label="Valor dos pedidos por mês">${porMes.map(([m, v]) => `<div title="${moeda(v)}"><b>${moedaCurta(v).replace('R$ ', '')}</b><i style="height:${((100 * v) / maxMes).toFixed(1)}%"></i><span>${m.slice(5)}/${m.slice(2, 4)}</span></div>`).join('')}</div>` : vazio}</section>
+      ${porMes.length ? mesesCols(porMes, 'Valor dos pedidos por mês', true) : vazio}</section>
     <section class="card pad"><h2 style="margin-bottom:20px">Fornecedores com mais valor</h2>
       ${top.length ? `<div class="bars">${top.map(([n, x]) => `<div class="bar"><span title="${esc(n)}">${esc(n)}<span class="tiny muted"> · ${plural(x.n, 'item', 'itens')}</span></span><span class="b"><i style="width:${((100 * x.v) / top[0][1].v).toFixed(1)}%"></i></span><span class="v">${moedaCurta(x.v)}</span></div>`).join('')}</div>` : vazio}</section>
   </div>`;
@@ -138,6 +137,7 @@ function secaoValores(lista) {
 
 // ------------------------------------------------------------------ solicitante: itens por planilha
 const COLS_ITENS = [
+  ['grupo', 'Grupo de material', ['grupo de material', 'grupo de mercadorias', 'grupo']],
   ['titulo', 'Item (o que precisa)', ['item o que precisa', 'item', 'o que precisa', 'descricao do item', 'descricao', 'produto']],
   ['qtd', 'Quantidade', ['quantidade', 'qtd', 'qtde', 'quant']],
   ['un', 'Unidade', ['unidade', 'un', 'um', 'unid']],
@@ -185,7 +185,7 @@ function lerItensPlanilha(linhas) {
     const titulo = v(r, 'titulo').slice(0, 160);
     if (!titulo) return;
     const linha = i0 + j + 2;
-    const it = { titulo, qtd: Planilha.numero(ix.qtd != null ? r[ix.qtd] : ''), un: unidadeDe(v(r, 'un')), emb: v(r, 'emb').slice(0, 40) || null,
+    const it = { linha, grupo: v(r, 'grupo').slice(0, 60) || null, titulo, qtd: Planilha.numero(ix.qtd != null ? r[ix.qtd] : ''), un: unidadeDe(v(r, 'un')), emb: v(r, 'emb').slice(0, 40) || null,
       preco: Planilha.numero(ix.preco != null ? r[ix.preco] : ''), desc: v(r, 'desc') || null, marca: v(r, 'marca').slice(0, 160) || null,
       sap: v(r, 'sap').slice(0, 40) || null, link: urlSegura(v(r, 'link')) };
     if (v(r, 'un') && !it.un) avisos.push(`Linha ${linha}: a unidade “${v(r, 'un')}” não existe no app. Escolha na lista.`);
@@ -199,6 +199,28 @@ function lerItensPlanilha(linhas) {
   return { itens, avisos };
 }
 
+/** Cada planilha leva um grupo de material só. O código SAP manda; sem código (ou fora do cadastro), vale a coluna.
+ *  Devolve o grupo ou interrompe a importação dizendo em que linhas está o problema. */
+function conferirGrupo(itens, jaNoFormulario) {
+  const conhecidos = new Map(Dados.materiais().filter((m) => m.grupo).map((m) => [norm(m.grupo), m.grupo]));
+  const linhas = (xs) => { const l = xs.map((x) => x.linha); return `${l.length === 1 ? 'linha' : 'linhas'} ${l.slice(0, 15).join(', ')}${l.length > 15 ? ` e mais ${l.length - 15}` : ''}`; };
+  const falhar = (msg, lista = []) => { throw Object.assign(new Error(msg), { lista }); };
+  const choque = itens.filter((x) => { const g = materialDe(x.sap)?.grupo; return g && x.grupo && norm(g) !== norm(x.grupo); });
+  if (choque.length) falhar('A planilha não foi importada: o grupo escrito não é o do código SAP.', choque.slice(0, 12).map((x) => `Linha ${x.linha}: ${x.titulo} está como “${x.grupo}”, mas o código ${x.sap} é de “${materialDe(x.sap).grupo}”.`));
+  for (const x of itens) x.grupo = materialDe(x.sap)?.grupo || (x.grupo && (conhecidos.get(norm(x.grupo)) || x.grupo));
+  const sem = itens.filter((x) => !x.grupo);
+  if (sem.length) falhar(`A planilha não foi importada: falta o grupo de material (${linhas(sem)}). Preencha a coluna “Grupo de material” ou o código SAP.`);
+  const fora = conhecidos.size ? itens.filter((x) => !conhecidos.has(norm(x.grupo))) : [];
+  if (fora.length) falhar(`A planilha não foi importada: grupo que não existe no cadastro (${linhas(fora)}).`, [`Grupos aceitos: ${[...conhecidos.values()].sort().join(', ')}.`]);
+  const g = new Map();
+  for (const x of itens) g.set(norm(x.grupo), [...(g.get(norm(x.grupo)) || []), x]);
+  if (g.size > 1) falhar(`A planilha não foi importada: ela mistura ${g.size} grupos de material. Faça uma planilha para cada grupo.`, [...g.values()].map((xs) => `${xs[0].grupo}: ${linhas(xs)}`));
+  const grupo = itens[0].grupo;
+  const outro = jaNoFormulario.find((x) => x && norm(x) !== norm(grupo));
+  if (outro) falhar(`A planilha não foi importada: esta solicitação já tem itens de “${outro}”, e a planilha é de “${grupo}”. Envie primeiro a que está aberta.`);
+  return grupo;
+}
+
 async function importarItens(arquivo) {
   const form = document.getElementById('form-sol');
   const msg = form?.querySelector('[data-msg-planilha]');
@@ -208,6 +230,8 @@ async function importarItens(arquivo) {
   try {
     const { itens, avisos } = lerItensPlanilha(await Planilha.ler(arquivo));
     const caixa = document.getElementById('itens');
+    const cheios = [...caixa.querySelectorAll('[data-item]')].filter((el) => el.querySelector('[data-titulo]').value.trim());
+    const grupo = conferirGrupo(itens, cheios.map((el) => materialDe(el.querySelector('[name$="-sap"]').value)?.grupo || el.querySelector('[data-grupo]').value));
     caixa.querySelectorAll('[data-item]').forEach((el) => { if (!el.querySelector('[data-titulo]').value.trim()) el.remove(); });
     const base = Date.now() % 100000;
     itens.forEach((it, i) => caixa.insertAdjacentHTML('beforeend', itemForm(base + i, it)));
@@ -215,12 +239,12 @@ async function importarItens(arquivo) {
     form._totais();
     App.sujo = true;
     msg.className = avisos.length ? 'hint aviso-planilha' : 'hint ok-planilha';
-    msg.innerHTML = `<b>${plural(itens.length, 'item importado', 'itens importados')}.</b> Cada um vira uma solicitação. Preencha as etapas 2 e 3 e confira os itens antes de enviar.${avisos.length ? `<ul>${avisos.slice(0, 12).map((a) => `<li>${esc(a)}</li>`).join('')}${avisos.length > 12 ? `<li>…e mais ${avisos.length - 12}.</li>` : ''}</ul>` : ''}`;
+    msg.innerHTML = `<b>${plural(itens.length, 'item importado', 'itens importados')} do grupo ${esc(grupo)}.</b> Cada um vira uma solicitação. Preencha as etapas 2 e 3 e confira os itens antes de enviar.${avisos.length ? `<ul>${avisos.slice(0, 12).map((a) => `<li>${esc(a)}</li>`).join('')}${avisos.length > 12 ? `<li>…e mais ${avisos.length - 12}.</li>` : ''}</ul>` : ''}`;
     caixa.querySelector('[data-item]')?.scrollIntoView({ block: 'start' });
   } catch (e) {
     console.error(e);
     msg.className = 'hint erro-planilha';
-    msg.textContent = e.message || String(e);
+    msg.innerHTML = `<b>${esc(e.message || String(e))}</b>${e.lista?.length ? `<ul>${e.lista.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}`;
   }
 }
 
@@ -228,14 +252,13 @@ C['modelo-itens'] = () => {
   const un = cad().unidades.filter((u) => u.ativo !== false);
   const contagem = un.find((u) => u.grupo !== 'Embalagem')?.sigla || 'un';
   const embal = un.find((u) => u.grupo === 'Embalagem')?.sigla || 'cx';
-  const csv = Planilha.paraCsv([
+  const grupos = [...new Set(Dados.materiais().map((m) => m.grupo).filter(Boolean))].sort();
+  const g = grupos.find((x) => /epi/i.test(x)) || grupos[0] || 'EPI';
+  baixarArquivo(Planilha.paraXlsx([['Itens', [
     COLS_ITENS.map(([, nome]) => nome),
-    ['Luva nitrílica tamanho M', '10', embal, '100 un', '32,00', 'Sem pó, azul', 'Supermax', '', ''],
-    ['Álcool 70% 1 litro', '12', contagem, '', '9,90', '', '', '', 'https://exemplo.com/produto'],
-  ]);
-  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-  Object.assign(document.createElement('a'), { href: url, download: 'modelo-itens-compras.csv' }).click();
-  setTimeout(() => URL.revokeObjectURL(url), 5000);
+    [g, 'Luva nitrílica tamanho M', 10, embal, '100 un', 32, 'Sem pó, azul', 'Supermax', '', ''],
+    [g, 'Óculos de proteção', 12, contagem, '', 9.9, '', '', '', 'https://exemplo.com/produto'],
+  ]], ['Grupos', [['Um grupo por planilha'], ...grupos.map((x) => [x])]]]), 'modelo-itens-compras.xlsx');
 };
 
 // ------------------------------------------------------------------ comprador: relatório de pedidos do SAP

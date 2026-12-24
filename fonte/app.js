@@ -35,7 +35,7 @@ const qtdTexto = (s) => `${numero(s.qtd)} ${s.un}${s.emb ? ` de ${s.emb}` : ''}`
 const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
 
 const App = { usuario: null, real: null, rawK: null, cfg: null, flash: [], sujo: false, pendente: false };
-const PAPEIS = dic({ solicitante: 'Solicitante', suprimentos: 'Comprador', admin: 'Administrador' });
+const PAPEIS = dic({ solicitante: 'Solicitante', suprimentos: 'Comprador', gestor: 'Gestor (só consulta)', admin: 'Administrador' });
 /** Administrador pode ver o app como comprador ou como solicitante (só muda a tela, continua sendo ele). */
 function definirUsuario(u) {
   App.real = u;
@@ -50,8 +50,11 @@ const iniciais = (nome) => (nome || '?').split(/\s+/).filter(Boolean).map((p) =>
 const centroDe = (cod) => cad().centros.find((c) => c.codigo === cod);
 const rotuloCentro = (cod) => { const c = centroDe(cod); return c?.descricao ? `${cod} · ${c.descricao}` : cod; };
 const comprador = () => R.comprador(App.usuario);
+/** Vê os números de todos (comprador, administrador ou gestor). */
+const consulta = () => R.consulta(App.usuario);
+const paginaInicial = () => (comprador() ? 'compras' : consulta() ? 'gerencial' : 'minhas');
 const prazosAtuais = () => R.prazos(cad());
-const textoBusca = (s) => [s.titulo, s.cod, s.rc, s.oc, s.forn, s.forn_sug, s.desc, s.marca, s.sap, s.para, s.cobrar, nomeDe(s.por)].join(' ').toLowerCase();
+const textoBusca = (s) => [s.titulo, s.cod, s.rc, s.oc, s.forn, s.forn_sug, s.desc, s.marca, s.sap, s.para, s.cobrar, s.coord, nomeDe(s.por)].join(' ').toLowerCase();
 /** Só links http(s): um link "javascript:" gravado por alguém mal-intencionado não vira clique perigoso. */
 const urlSegura = (u) => (/^https?:\/\/[^\s"'<>]+$/i.test(String(u || '').trim()) ? String(u).trim() : null);
 const norm = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9µ]+/g, ' ').trim();
@@ -118,14 +121,20 @@ const ICONE = {
   historico: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/>',
   minhas: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
   nova: '<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>',
+  gerencial: '<path d="M12 3v9l7.8 4.5"/><circle cx="12" cy="12" r="9"/>',
+  pendencias: '<path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6h.01M4 12h.01M4 18h.01"/>',
+  meu: '<path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/>',
   pessoas: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M21.5 20a6.5 6.5 0 0 0-4-6"/>',
   cadastros: '<path d="M4 6h16M4 12h16M4 18h10"/>',
 };
 const icone = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONE[k]}</svg>`;
 const TITULO_PAG = dic({ compras: 'Compras', painel: 'Painel', historico: 'Histórico', minhas: 'Minhas solicitações', nova: 'Nova solicitação',
+  gerencial: 'Gerencial', pendencias: 'Pendências por pessoa', meu: 'Meu painel',
   s: 'Solicitação', editar: 'Editar solicitação', montagem: 'Montar RC', senha: 'Trocar senha', admin: 'Administração' });
 
 const chipStatus = (s) => { const st = R.status(s); return `<span class="chip st-${st}">${R.NOME[st]}</span>`; };
+/** Selo que responde “já foi comprado?”. */
+const selo = (s) => { const [k, t] = R.compra(s); return `<span class="selo se-${k}">${esc(t)}</span>`; };
 const chipPrazo = (s) => { const p = R.prazo(s); return `<span class="pz pz-${p.situacao}">${p.texto}</span>`; };
 const alta = (s) => (s.prio === 'ALTA' ? '<span class="alta">Alta</span>' : '');
 const chipUrg = (u) => `<span class="urg u-${u.nivel}">${u.nome}</span>`;
@@ -133,7 +142,7 @@ function track(s, { big = false, mini = false } = {}) {
   const st = R.status(s);
   const cls = `track${big ? ' big' : ''}${mini ? ' mini' : ''}${st === 'aguardando_info' ? ' parada' : ''}${st === 'cancelada' ? ' cancelada' : ''}`;
   return `<div class="${cls}" role="img" aria-label="Etapa: ${R.NOME[st]}">${R.progresso(s).map((p) =>
-    `<div class="${p.estado}"><b>${p.nome}</b>${big && p.data ? `<small>${dataCurta(p.data)}</small>` : ''}</div>`).join('')}</div>`;
+    `<div class="${p.estado}"><b>${p.nome.replace('/', '/<wbr>')}</b>${big && p.data ? `<small>${dataCurta(p.data)}</small>` : ''}</div>`).join('')}</div>`;
 }
 const opcoes = (lista, sel, valor = (x) => x, rotulo = (x) => x) => lista.map((x) =>
   `<option value="${esc(valor(x))}" ${String(valor(x)) === String(sel ?? '') ? 'selected' : ''}>${esc(rotulo(x))}</option>`).join('');
@@ -145,28 +154,31 @@ function layout(corpo) {
   const p = partes[0] || '';
   const sub = p === 'admin' ? partes[1] : '';
   const prin = comprador()
-    ? [['compras', 'Compras', 'Compras'], ['painel', 'Painel', 'Painel'], ['historico', 'Histórico', 'Histórico'], ['minhas', 'Minhas solicitações', 'Minhas']]
-    : [['minhas', 'Minhas solicitações', 'Minhas']];
-  const item = ([k, n, curto], cls = '', ic = k, ativo = p === k) => `<a href="#/${k}" class="${[ativo ? 'on' : '', cls].join(' ').trim()}" ${ativo ? 'aria-current="page"' : ''} title="${n}">${icone(ic)}<span class="tl">${n}</span><span class="ts">${curto}</span></a>`;
+    ? [['compras', 'Compras', 'Compras'], ['pendencias', 'Pendências por pessoa', 'Pessoas'], ['painel', 'Painel', 'Painel'], ['gerencial', 'Gerencial', 'Gerencial'], ['historico', 'Histórico', 'Histórico'], ['minhas', 'Minhas solicitações', 'Minhas']]
+    : consulta()
+      ? [['gerencial', 'Gerencial', 'Gerencial'], ['painel', 'Painel', 'Painel'], ['pendencias', 'Pendências por pessoa', 'Pessoas'], ['historico', 'Histórico', 'Histórico'], ['minhas', 'Minhas solicitações', 'Minhas']]
+      : [['minhas', 'Minhas solicitações', 'Minhas'], ['meu', 'Meu painel', 'Painel']];
+  const aConfirmar = Dados.todas().filter((s) => s.por === u.id && R.etapaItem(s) === 'faturado');
+  const item = ([k, n, curto], cls = '', ic = k, ativo = p === k) => `<a href="#/${k}" class="${[ativo ? 'on' : '', cls].join(' ').trim()}" ${ativo ? 'aria-current="page"' : ''} title="${n}">${icone(ic)}<span class="tl">${n}</span><span class="ts">${curto}</span>${k === 'minhas' && aConfirmar.length ? `<em class="bolha" aria-label="${aConfirmar.length} para confirmar">${aConfirmar.length}</em>` : ''}</a>`;
   const adm = u.papel === 'admin'
     ? `<div class="lat-lbl adm">Administração</div><nav class="adm" aria-label="Administração">
       ${item(['admin/usuarios', 'Pessoas e acessos', 'Pessoas'], 'adm', 'pessoas', sub === 'usuarios')}
       ${item(['admin/cadastros', 'Cadastros', 'Cadastros'], 'adm', 'cadastros', sub === 'cadastros')}</nav>` : '';
   const verComo = App.real.papel === 'admin'
     ? `<div class="lat-box"><span class="lat-lbl" style="padding:0;margin:0">Ver o app como</span>
-      <span class="segm" role="group" aria-label="Ver o app como">${['admin', 'suprimentos', 'solicitante'].map((x) => `<button data-click="ver-como" data-papel="${x}" aria-pressed="${u.papel === x}">${x === 'admin' ? 'Admin' : x === 'suprimentos' ? 'Comprador' : 'Solicitante'}</button>`).join('')}</span></div>` : '';
+      <span class="segm" role="group" aria-label="Ver o app como">${['admin', 'suprimentos', 'gestor', 'solicitante'].map((x) => `<button data-click="ver-como" data-papel="${x}" aria-pressed="${u.papel === x}">${{ admin: 'Admin', suprimentos: 'Comprador', gestor: 'Gestor', solicitante: 'Solicitante' }[x]}</button>`).join('')}</span></div>` : '';
   const conta = `<details class="conta"><summary aria-label="Menu do usuário"><span class="av">${esc(iniciais(u.nome))}</span></summary>
     <div class="menu">
       <div class="who"><b>${esc(u.nome)}</b><div class="tiny muted">${PAPEIS[App.real.papel]}${u.dep ? ` · ${esc(u.dep)}` : ''}</div></div>
       ${App.real.papel === 'admin' ? `<div class="vercomo" role="group" aria-label="Ver o app como"><span class="tiny muted">Ver o app como</span>
-        ${['admin', 'suprimentos', 'solicitante'].map((x) => `<button data-click="ver-como" data-papel="${x}" class="${u.papel === x ? 'on' : ''}" aria-pressed="${u.papel === x}">${PAPEIS[x]}</button>`).join('')}</div><hr>` : ''}
+        ${['admin', 'suprimentos', 'gestor', 'solicitante'].map((x) => `<button data-click="ver-como" data-papel="${x}" class="${u.papel === x ? 'on' : ''}" aria-pressed="${u.papel === x}">${PAPEIS[x]}</button>`).join('')}</div><hr>` : ''}
       ${u.papel === 'admin' ? '<a href="#/admin/usuarios">Pessoas e acessos</a><a href="#/admin/cadastros">Cadastros</a>' : ''}
       <a href="#/senha">Trocar senha</a><hr><button data-click="sair">Sair</button>
     </div></details>`;
   const fl = App.flash.map((f) => `<div class="flash ${f.tipo}" role="status">${esc(f.txt)}</div>`).join('');
   App.flash = [];
   return `<div class="app"><aside class="lateral" aria-label="Menu principal">
-    <a class="lat-brand" href="${comprador() ? '#/compras' : '#/minhas'}">${SIMBOLO(30)}<span class="bt"><small>SLC Sementes</small>Compras</span></a>
+    <a class="lat-brand" href="#/${paginaInicial()}">${SIMBOLO(30)}<span class="bt"><small>SLC Sementes</small>Compras</span></a>
     <a class="btn pri lat-nova" href="#/nova" title="Nova solicitação" aria-label="Nova solicitação">+<span class="tl">&nbsp;Nova solicitação</span></a>
     <div><nav class="prin" aria-label="Principal">${prin.map((x) => item(x)).join('')}</nav>${adm}</div>
     <div class="lat-pe">${verComo}
@@ -183,6 +195,8 @@ function layout(corpo) {
     </div></div>
     ${u.papel !== App.real.papel ? `<div class="faixa-vercomo"><div class="wrap"><span>Você está vendo o app como <b>${PAPEIS[u.papel]}</b>. Suas ações continuam sendo registradas no seu nome.</span>
       <button class="link" data-click="ver-como" data-papel="admin">Voltar a administrador</button></div></div>` : ''}
+    ${aConfirmar.length && !['minhas', 's'].includes(p) ? `<div class="faixa-aviso"><div class="wrap"><span><b>${plural(aConfirmar.length, 'compra sua foi entregue ou faturada', 'compras suas foram entregues ou faturadas')}.</b> Confirme se recebeu.</span>
+      <a href="${aConfirmar.length === 1 ? `#/s/${aConfirmar[0].id}` : '#/minhas'}">Confirmar recebimento</a></div></div>` : ''}
     <main><div class="wrap">${fl}${corpo}</div></main>
   </div></div>`;
 }
@@ -203,8 +217,8 @@ function render() {
   const { partes, q } = rota();
   if (!App.usuario) return;
   if (App.usuario.trocar && partes[0] !== 'senha') { location.hash = '#/senha'; return; }
-  let p = partes[0] || (comprador() ? 'compras' : 'minhas');
-  if (!PAGINAS[p]) p = comprador() ? 'compras' : 'minhas';
+  let p = partes[0] || paginaInicial();
+  if (!PAGINAS[p]) p = paginaInicial();
   let html;
   try {
     html = PAGINAS[p](partes.slice(1), q);
@@ -230,7 +244,7 @@ function cartao(s, acao) {
   return `<a class="card sol ${acao ? 'todo' : ''}" href="#/s/${s.id}">
     <div><div class="t">${esc(s.titulo)}</div><div class="meta">${esc(s.cod)} · aberta em ${dataCurta(s.criado)}</div></div>
     ${acao ? `<span class="acao">${acao}</span>` : ''}
-    <div><div class="etapa" style="margin:0 0 8px">${R.NOME[st]}</div>${track(s, { mini: true })}</div>
+    <div>${selo(s)}<div class="etapa" style="margin:8px 0">${R.compra(s)[1] === R.NOME[st] ? '' : R.NOME[st]}</div>${track(s, { mini: true })}</div>
     ${s.rc || s.oc || s.para ? `<div class="nums">${[s.para && `Para ${esc(s.para)}`, s.rc && `RC <b class="num">${esc(s.rc)}</b>`, s.oc && `Pedido <b class="num">${esc(s.oc)}</b>`,
       s.prev && R.etapaItem(s) === 'oc' && `chega ~${dataCurta(s.prev)}`].filter(Boolean).join(' · ')}</div>` : ''}
     <div class="rod"><span>Precisa até <b class="num">${dataCurta(s.precisa)}</b></span><span>${chipPrazo(s)} ${alta(s)}</span></div>
@@ -255,7 +269,8 @@ PAGINAS.minhas = (_, q) => {
   else if (!acao.length) corpo = `<div class="card empty">${busca ? `<h2>Nada encontrado para “${esc(q.q)}”</h2><p>Tente outro termo.</p>` : aba === 'concluidas' ? '<h2>Nenhuma compra concluída ainda</h2>' : '<h2>Nenhuma compra em andamento</h2><p>Precisa de algo? Abra uma solicitação e acompanhe por aqui.</p><a class="btn pri" href="#/nova">+ Nova solicitação</a>'}</div>`;
   else corpo = `<p class="muted">Nada mais ${aba === 'andamento' ? 'em andamento' : 'concluído'}.</p>`;
   return `<div class="head"><div><h1>Minhas solicitações</h1><p class="muted">Acompanhe cada compra da abertura até a entrega.</p></div>
-    <form class="filters" data-busca="minhas" role="search"><input type="hidden" name="aba" value="${aba}"><input type="search" name="q" value="${esc(q.q || '')}" placeholder="Buscar item, RC ou pedido" aria-label="Buscar"></form></div>
+    <form class="filters" data-busca="minhas" role="search"><input type="hidden" name="aba" value="${aba}"><input type="search" name="q" value="${esc(q.q || '')}" placeholder="Buscar item, RC ou pedido" aria-label="Buscar">${consulta() ? '<a class="btn" href="#/meu">Meu painel</a>' : ''}</form></div>
+    <div class="legenda-selo"><span><b class="selo se-nao">Ainda não comprado</b> pode já ter RC, que é só o pedido interno</span><span><b class="selo se-sim">Comprado</b> o pedido foi emitido para o fornecedor</span><span><b class="selo se-chegou">Entregue/faturado</b> falta você confirmar</span></div>
     ${acao.length ? `<section style="margin-bottom:48px"><h2 style="margin-bottom:16px">Precisa de você</h2><div class="cards">${acao.map((s) => cartao(s, R.precisaDeMim(s))).join('')}</div></section>` : ''}
     <div style="margin-bottom:20px"><nav class="tabs" aria-label="Situação">
       <a href="${link('/minhas', { aba: 'andamento', q: q.q })}" class="${aba === 'andamento' ? 'on' : ''}">Em andamento<span class="c">${and.length}</span></a>
@@ -272,8 +287,8 @@ function itemForm(n, s = {}, travado = false) {
   const emb = unSel?.grupo === 'Embalagem';
   const ro = travado ? 'readonly' : '';
   const det = s.desc || s.marca || s.sap || s.link;
-  return `<div class="it" data-item>
-    <div class="ihead"><b data-num>Item</b>${travado ? '<span class="tiny muted">Já tem RC: só o comprador altera</span>' : '<button type="button" class="link warn small" data-click="remover-item">Remover</button>'}</div>
+  return `<div class="it" data-item><input type="hidden" name="${p}grupo" value="${esc(s.grupo)}" data-grupo>
+    <div class="ihead"><b data-num>Item</b>${s.grupo ? `<span class="tag" style="margin:0;background:var(--soft)">${esc(s.grupo)}</span>` : ''}${travado ? '<span class="tiny muted">Já tem RC: só o comprador altera</span>' : '<button type="button" class="link warn small" data-click="remover-item">Remover</button>'}</div>
     <div class="sugwrap"><label class="f" for="${p}titulo">O que você precisa? <span class="req">*</span></label>
       <input type="text" id="${p}titulo" name="${p}titulo" value="${esc(s.titulo)}" maxlength="160" placeholder="Ex.: Luva nitrílica tamanho M" autocomplete="off" data-titulo ${ro}>
       <div class="sugere" data-sugere hidden role="listbox" aria-label="Itens já pedidos antes"></div></div>
@@ -307,10 +322,11 @@ function itemForm(n, s = {}, travado = false) {
 function paginaForm(s, base) {
   const c = cad();
   const ultima = Dados.todas().filter((x) => x.por === App.usuario.id).sort((a, b) => b.criado.localeCompare(a.criado))[0];
-  const v = s || base || { dep: ultima?.dep || App.usuario.dep, centro: ultima?.centro };
+  const v = s || base || { dep: ultima?.dep || App.usuario.dep, centro: ultima?.centro, coord: ultima?.coord };
   const frequentes = s || base ? [] : [...catalogo().values()].filter((x) => x.minhas > 0)
     .sort((a, b) => b.minhas - a.minhas || b.quando.localeCompare(a.quando)).slice(0, 6);
-  const pz = prazosAtuais();
+  const pz = R.prazosMin(c);
+  const coords = c.coordenadores.filter((x) => x.ativo !== false || x.nome === v.coord);
   const trav = s ? R.travada(App.usuario, s) : false;
   return `${s ? `<a class="back" href="#/s/${s.id}">← Voltar sem salvar</a>` : ''}
   <div class="head"><div><h1>${s ? 'Editar solicitação' : 'Nova solicitação'}</h1>
@@ -320,23 +336,25 @@ function paginaForm(s, base) {
     <section class="card step"><h2><i>1</i>O que comprar</h2>
       <p class="hint">${s ? 'Para pedir outro item, abra uma nova solicitação.' : 'Precisa de mais de uma coisa? Adicione outros itens: cada um vira uma solicitação e é acompanhado separadamente.'}</p>
       ${s ? '' : `<div class="importar"><label class="btn sm">Importar itens de uma planilha<input type="file" accept=".xlsx,.csv,.txt" data-planilha-itens hidden></label>
-        <button type="button" class="link small" data-click="modelo-itens">Baixar o modelo</button><span class="tiny muted">Uma linha por item; cada item vira uma solicitação.</span>
+        <button type="button" class="link small" data-click="modelo-itens">Baixar o modelo</button><span class="tiny muted">Uma linha por item. Cada planilha leva só um grupo de material.</span>
         <p class="hint" data-msg-planilha role="status"></p></div>`}
       ${frequentes.length ? `<div class="chips"><span class="tiny muted">Pedir de novo:</span>${frequentes.map((x) => `<button type="button" class="chip" data-click="usar-sugestao" data-k="${esc(x.k)}">${esc(x.titulo)}</button>`).join('')}</div>` : ''}
       <div id="itens">${itemForm(0, s || (base ? { ...base, id: undefined } : {}), trav)}</div>
       ${s ? '' : '<button type="button" class="btn" data-click="add-item" style="margin-top:16px">+ Outro item</button>'}
     </section>
-    <section class="card step"><h2><i>2</i>Para onde e quando</h2><p class="hint">Onde entregar, quem paga e o prazo que o comprador vai perseguir.</p>
+    <section class="card step"><h2><i>2</i>Para quem, onde e quando</h2><p class="hint">Quem solicitou, onde entregar e até quando.</p>
       <div class="grid2">
         <div><label class="f" for="dep">Departamento <span class="req">*</span></label><select id="dep" name="dep"><option value="">Escolha</option>${opcoes(c.departamentos.filter((d) => d.ativo !== false || d.nome === v.dep), v.dep, (d) => d.nome, (d) => d.nome)}</select></div>
-        <div><label class="f" for="centro">Entregar no centro <span class="req">*</span></label><select id="centro" name="centro"><option value="">Escolha</option>${opcoes(c.centros.filter((x) => x.ativo !== false || x.codigo === v.centro), v.centro, (x) => x.codigo, (x) => (x.descricao ? `${x.codigo} · ${x.descricao}` : x.codigo))}</select>
-          <label class="check small" style="margin-top:8px"><input type="checkbox" name="outro_cc" data-outro-cc ${v.cobrar ? 'checked' : ''}> Cobrar de outro centro de custo</label>
-          <div data-cc ${v.cobrar ? '' : 'hidden'} style="margin-top:8px"><label class="f" for="cobrar">Cobrar no centro</label><select id="cobrar" name="cobrar"><option value="">Escolha</option>${opcoes(c.centros.filter((x) => x.ativo !== false || x.codigo === v.cobrar), v.cobrar, (x) => x.codigo, (x) => (x.descricao ? `${x.codigo} · ${x.descricao}` : x.codigo))}</select></div></div>
-        <div class="full"><label class="f" for="para">Para quem é? <span class="muted small">(opcional)</span></label><input type="text" id="para" name="para" value="${esc(v.para)}" maxlength="120" placeholder="Se está pedindo por outra pessoa ou equipe. Ex.: equipe do turno da noite"></div>
+        <div><label class="f" for="centro">Entregar no centro <span class="req">*</span></label><select id="centro" name="centro"><option value="">Escolha</option>${opcoes(c.centros.filter((x) => x.ativo !== false || x.codigo === v.centro), v.centro, (x) => x.codigo, (x) => (x.descricao ? `${x.codigo} · ${x.descricao}` : x.codigo))}</select></div>
+        <div><label class="f" for="coord">Coordenador que solicitou <span class="req">*</span></label>${coords.length
+          ? `<select id="coord" name="coord"><option value="">Escolha</option>${opcoes(coords, v.coord, (x) => x.nome, (x) => x.nome)}</select>`
+          : `<input type="text" id="coord" name="coord" value="${esc(v.coord)}" maxlength="80" placeholder="Nome do coordenador">`}</div>
+        <div><label class="f" for="para">Para quem é? <span class="muted small">(opcional)</span></label><input type="text" id="para" name="para" value="${esc(v.para)}" maxlength="120" placeholder="Se está pedindo por outra pessoa ou equipe. Ex.: equipe do turno da noite"></div>
         <div><span class="f">Prioridade <span class="req">*</span></span><div class="seg prio" role="radiogroup" aria-label="Prioridade">
-          ${Object.entries(R.PRIO).map(([k, n]) => `<label><input type="radio" name="prio" value="${k}" data-prazo="${pz[k]}" ${v.prio === k ? 'checked' : ''}><span>${n}<small>~${pz[k]} dias</small></span></label>`).join('')}</div></div>
+          ${Object.entries(R.PRIO).map(([k, n]) => `<label><input type="radio" name="prio" value="${k}" data-prazo="${pz[k]}" ${v.prio === k ? 'checked' : ''}><span>${n}<small>a partir de ${pz[k]} dias</small></span></label>`).join('')}</div></div>
         <div><label class="f" for="precisa">Preciso receber até <span class="req">*</span></label>
-          <input type="date" id="precisa" name="precisa" value="${esc(s ? s.precisa : '')}" ${s ? '' : `min="${R.hoje()}"`}><div class="hint" id="hint-prazo"></div></div>
+          <input type="date" id="precisa" name="precisa" value="${esc(s ? s.precisa : '')}" data-criado="${s ? R.dia(s.criado) : R.hoje()}" data-antes="${s ? `${s.prio}|${s.precisa}` : ''}"><div class="hint" id="hint-prazo" role="status"></div>
+          ${comprador() ? `<div data-excecao hidden style="margin-top:8px"><label class="f" for="prazo_exc">Por que liberar um prazo menor? <span class="req">*</span></label><input type="text" id="prazo_exc" name="prazo_exc" value="${esc(s?.prazo_exc)}" maxlength="200" placeholder="Só o comprador pode liberar"></div>` : ''}</div>
         <div><span class="f">Categoria <span class="req">*</span></span><div class="seg" role="radiogroup" aria-label="Categoria">
           <label><input type="radio" name="cat" value="OPEX" ${v.cat === 'OPEX' ? 'checked' : ''}><span>OPEX<small>consumo</small></span></label>
           <label><input type="radio" name="cat" value="CAPEX" ${v.cat === 'CAPEX' ? 'checked' : ''}><span>CAPEX<small>investimento</small></span></label></div>
@@ -401,11 +419,21 @@ function prepararForm() {
     const h = document.getElementById('hint-prazo');
     document.getElementById('req-impactos').hidden = pr?.value !== 'ALTA';
     document.getElementById('hint-capex').hidden = form.querySelector('input[name=cat]:checked')?.value !== 'CAPEX';
-    if (!pr || !d) { h.textContent = ''; return; }
-    const dd = R.dias(R.hoje(), d);
-    const tip = +pr.dataset.prazo;
-    h.textContent = dd < tip ? `Atenção: compras de prioridade ${pr.parentElement.textContent.replace(/~.*/, '').trim()} levam em média ${tip} dias. Faltam ${dd}.` : `Faltam ${dd} dias. Prazo típico: ${tip}.`;
-    h.style.color = dd < tip ? 'var(--orange)' : '';
+    const exc = form.querySelector('[data-excecao]');
+    if (exc) exc.hidden = true;
+    h.style.color = '';
+    if (!pr) { h.textContent = 'Escolha primeiro a prioridade: ela define a partir de que data dá para pedir.'; return; }
+    const nome = R.PRIO[pr.value];
+    const minimo = R.primeiraData(cad(), pr.value, form.precisa.dataset.criado);
+    // o calendário já não deixa escolher antes do prazo da prioridade (uma edição que não mexe na data continua valendo)
+    const igual = form.precisa.dataset.antes === `${pr.value}|${d}`;
+    if (exc || igual) form.precisa.removeAttribute('min'); else form.precisa.min = minimo;
+    if (!d) { h.textContent = `Prioridade ${nome}: a partir de ${dataHora(minimo)}.`; return; }
+    if (d >= minimo || igual) { h.textContent = `Faltam ${R.dias(R.hoje(), d)} dias. Prioridade ${nome}: a partir de ${dataHora(minimo)}.`; if (exc && igual && form.prazo_exc.value) exc.hidden = false; return; }
+    h.style.color = 'var(--red)';
+    if (exc) { exc.hidden = false; h.textContent = `Abaixo do mínimo da prioridade ${nome} (${dataHora(minimo)}). Como comprador, você pode liberar com uma justificativa.`; return; }
+    const cabe = Object.keys(R.PRIO).filter((k) => d >= R.primeiraData(cad(), k, form.precisa.dataset.criado)).map((k) => R.PRIO[k]);
+    h.textContent = `Prioridade ${nome} só aceita datas a partir de ${dataHora(minimo)}. ${cabe.length ? `Para esta data, use prioridade ${cabe.join(' ou ')}.` : 'Se for emergência, fale com o comprador: só ele libera um prazo menor.'}`;
   };
   const sugerir = (campo) => {
     const caixa = campo.parentElement.querySelector('[data-sugere]');
@@ -437,10 +465,6 @@ function prepararForm() {
       if (emb) campo.querySelector('[data-emb-rot]').textContent = rotuloEmb({ nome: op.dataset.nome });
     }
     if (e.target.matches('[data-sem-preco]')) totais();
-    if (e.target.matches('[data-outro-cc]')) {
-      form.querySelector('[data-cc]').hidden = !e.target.checked;
-      if (!e.target.checked) form.cobrar.value = '';
-    }
     dica();
   });
   form._renumerar = renumerar;
@@ -475,45 +499,47 @@ PAGINAS.s = ([sid]) => {
     else if (R.precisaJustificar(s)) nx = { k: 'atraso', txt: `${pz.texto}. Registre o motivo: ele aparece para o solicitante e alimenta o painel.` };
     else if (s.pend) nx = { k: 'aguardando', txt: 'Devolvida. Esperando o solicitante ajustar:' };
     else if (s.retornou_em) nx = { k: 'revisada', txt: `Voltou do ajuste. Confira as mudanças no histórico${e === 'rc' ? '; como já está na RC, corrija a linha no SAP.' : '.'}` };
-    else if (R.problema(s)) nx = { k: 'previsao', txt: 'O solicitante relatou problema na entrega. Combine com Suprimentos e atualize a previsão.' };
+    else if (R.problema(s)) nx = { k: 'faturar', txt: `O solicitante informou: ${R.RECEB[s.rec].toLowerCase()}. Resolva com o Suprimentos e marque de novo quando estiver certo.` };
     else if (e === 'pendente') nx = { k: 'montar', txt: mont ? 'Esta linha está numa RC em montagem.' : 'Crie a RC no SAP (ME51N) e informe o número aqui. Se quiser, junte antes com outras linhas do mesmo destino.' };
     else if (e === 'rc') nx = { k: 'oc', txt: 'RC com Suprimentos. Quando o pedido sair, lance o número aqui.' };
-    else if (e === 'oc') nx = { k: 'previsao', txt: 'Pedido emitido. Mantenha a previsão de entrega em dia; o solicitante confirma quando chegar.' };
+    else if (e === 'oc') nx = { k: 'faturar', txt: 'Pedido emitido. Quando o fornecedor entregar ou faturar, marque aqui: o solicitante recebe o aviso para confirmar.' };
+    else if (e === 'faturado') nx = { k: 'avisar', txt: `Esperando ${nomeDe(s.por)} confirmar o recebimento. O aviso já aparece no app dessa pessoa.` };
     if (aberta) {
       if (s.resp !== u.id) outras.push(['assumir', 'Assumir']);
       outras.push(['encaminhar', 'Encaminhar para outro comprador']);
       if (e === 'rc' && !s.pend) outras.push(['rc', 'Corrigir o número da RC']);
-      if ((e === 'rc' || e === 'oc') && nx.k !== 'oc') outras.push(['oc', 'Lançar pedido do Suprimentos']);
+      if ((e === 'rc' || e === 'oc') && nx.k !== 'oc') outras.push(['oc', e === 'oc' ? 'Corrigir o pedido' : 'Lançar pedido do Suprimentos']);
+      if (e === 'oc' && nx.k !== 'faturar') outras.push(['faturar', 'Marcar como entregue/faturado']);
+      if (e === 'faturado') outras.push(['desfazer-fat', 'Desfazer “entregue/faturado”']);
       if (e === 'oc' && nx.k !== 'previsao') outras.push(['previsao', 'Atualizar previsão de entrega']);
     }
     if ((['atrasada', 'entregue_atrasada'].includes(pz.situacao) || s.atraso_motivo) && nx.k !== 'atraso') outras.push(['atraso', 'Justificar atraso']);
     if (s.cat === 'CAPEX') outras.push(['imob', `Imobilizado / OI${s.imob ? '' : ' · pendente'}`]);
-    if (R.podeReceber(u, s)) outras.push(['receber', 'Registrar recebimento']);
+    if (R.podeReceber(u, s)) outras.push(['receber', dono ? 'Confirmar recebimento' : 'Confirmar no lugar do solicitante']);
     if (aberta) outras.push(['cancelar', 'Cancelar']);
   }
   const H = (k) => `<input type="hidden" name="sid" value="${s.id}">`;
   const compradores = c.usuarios.filter((x) => x.ativo && R.comprador(x));
   const formReceber = () => `<form data-acao="receber" class="stack-sm">${H()}
     <fieldset><legend class="f" style="padding:0">${esc(s.titulo)} <span class="muted small">· ${esc(qtdTexto(s))}</span></legend>
-      ${Object.entries(R.RECEB).map(([k, n]) => `<label class="check"><input type="radio" name="rec" value="${k}" ${k === (s.rec || 'total') ? 'checked' : ''}> ${n}</label>`).join('')}
-      <label class="check"><input type="radio" name="rec" value=""> Ainda não chegou</label>
-      <textarea name="obs" rows="2" placeholder="Se veio faltando ou com problema, descreva" aria-label="Observação" style="margin-top:6px">${esc(s.rec_obs)}</textarea></fieldset>
-    <div><label class="f" for="data_rec">Chegou em</label><input type="date" id="data_rec" name="data" value="${R.hoje()}" max="${R.hoje()}"></div>
-    <button class="btn pri full">Registrar recebimento</button></form>`;
+      ${Object.entries(R.RECEB).map(([k, n]) => `<label class="check"><input type="radio" name="rec" value="${k}" ${k === 'total' ? 'checked' : ''}> ${n}</label>`).join('')}
+      <textarea name="obs" rows="2" placeholder="Se veio faltando ou com problema, descreva" aria-label="Observação" style="margin-top:6px"></textarea></fieldset>
+    <div><label class="f" for="data_rec">Chegou em</label><input type="date" id="data_rec" name="data" value="${s.data_fat && s.data_fat <= R.hoje() ? R.dia(s.data_fat) : R.hoje()}" max="${R.hoje()}"></div>
+    <button class="btn pri full">Confirmar</button></form>`;
   const acao = (k, principal = false) => {
     const pri = principal ? 'pri full' : '';
     switch (k) {
       case 'assumir': return `<form data-acao="assumir">${H()}<button class="btn ${pri}">Assumir esta solicitação</button></form>`;
       case 'encaminhar': return `<form data-acao="encaminhar" class="stack-sm">${H()}<select name="resp" aria-label="Comprador">${opcoes(compradores, s.resp, (x) => x.id, (x) => x.nome)}</select><button class="btn sm">Encaminhar</button></form>`;
       case 'devolver': return `<form data-acao="devolver" class="stack-sm">${H()}<textarea name="texto" rows="3" placeholder="O que falta ou precisa mudar. Ex.: informe o tamanho, envie foto do modelo" aria-label="O que ajustar"></textarea>${e !== 'pendente' ? `<p class="hint">A linha já está na RC ${esc(s.rc)}, então o solicitante não edita mais: ele só responde. Você ajusta a solicitação aqui e a linha no SAP.</p>` : '<p class="hint">A linha sai da fila (e da RC em montagem, se estiver numa) até o solicitante corrigir e reenviar.</p>'}<button class="btn ${principal ? 'pri full' : 'warn'}">Devolver ao solicitante</button></form>`;
-      case 'aguardando': return `<div class="banner wait" style="padding:14px 16px;margin-bottom:14px"><div style="white-space:pre-wrap">${esc(s.pend)}</div><div class="tiny muted" style="margin-top:6px">Devolvida em ${dataHora(s.pend_em)}</div></div><form data-acao="encerrar-pend">${H()}<button class="btn sm">Resolvido por outro canal</button></form>`;
+      case 'aguardando': return `<div class="banner wait" style="padding:14px 16px;margin-bottom:14px"><div style="white-space:pre-wrap">${esc(s.pend)}</div><div class="tiny muted" style="margin-top:6px">Devolvida em ${dataHora(s.pend_em)}. Seu prazo está parado e recomeça do zero quando o solicitante reenviar.</div></div><form data-acao="encerrar-pend">${H()}<button class="btn sm">Resolvido por outro canal</button></form>`;
       case 'revisada': return `<form data-acao="revisada">${H()}<button class="btn pri full">Conferido</button></form>`;
       case 'montar': {
         if (mont) return `<a class="btn pri full" href="#/montagem/${mont.id}">Abrir a RC em montagem e criar a RC</a><p class="hint">Lá você copia as linhas para o SAP e informa o número.</p>`;
         const ms = Dados.montagens();
         const igual = ms.find((m) => m.centro === s.centro && m.cat === s.cat);
         return `<form data-acao="rc-direto" class="stack-sm">${H()}<button type="button" class="btn full" data-click="copiar-de" data-alvo="#sap-uma">Copiar esta linha para o SAP</button>
-          <div id="sap-uma" hidden data-sap-cab="${esc(['Item RC', ...SAP_CAB].join('\t'))}"><table><tr data-sap="${esc(sapLinha(s, 10))}"></tr></table></div>
+          <div id="sap-uma" hidden><table><tr data-sap="${s.id}"></tr></table></div>
           <div class="grid2"><div><label class="f" for="rc_num">Nº da RC</label><input type="text" inputmode="numeric" id="rc_num" name="numero" placeholder="10489446" autocomplete="off"></div><div><label class="f" for="rc_data">Criada em</label><input type="date" id="rc_data" name="data" value="${R.hoje()}" max="${R.hoje()}"></div></div>
           <button class="btn pri full">Criar RC</button></form>
         <form data-acao="juntar" class="stack-sm juntar-alt"><input type="hidden" name="itens" value="${s.id}"><span class="tiny muted">Ou junte com outras linhas antes de criar:</span>
@@ -521,8 +547,11 @@ PAGINAS.s = ([sid]) => {
           <button class="btn">Juntar com outras linhas</button></form>`;
       }
       case 'rc': return `<form data-acao="rc-direto" class="stack-sm">${H()}<div class="grid2"><div><label class="f">Nº da RC</label><input type="text" inputmode="numeric" name="numero" value="${esc(s.rc)}" placeholder="10489446" autocomplete="off"></div><div><label class="f">Criada em</label><input type="date" name="data" value="${s.data_rc || R.hoje()}" max="${R.hoje()}"></div></div><button class="btn ${pri}">Salvar RC</button></form>`;
-      case 'oc': return `<form data-acao="oc" class="stack-sm">${H()}<div class="grid2"><div><label class="f">Nº do pedido (OC)</label><input type="text" inputmode="numeric" name="numero" value="${esc(s.oc)}" placeholder="4500850346" autocomplete="off"></div><div><label class="f">Emitido em</label><input type="date" name="data" value="${s.data_oc || R.hoje()}" max="${R.hoje()}"></div></div><div><label class="f">Fornecedor</label><input type="text" name="forn" value="${esc(s.forn)}"></div><div class="grid2"><div><label class="f">Previsão de entrega</label><input type="date" name="prev" value="${esc(s.prev)}"></div><div><label class="f">Valor total do pedido</label><input type="text" inputmode="decimal" name="valor_oc" value="${s.oc_valor != null && (s.oc_moeda || 'BRL') === 'BRL' ? esc(numero(s.oc_valor)) : ''}" placeholder="R$ (opcional)" autocomplete="off"></div></div><p class="hint" style="margin:0">O valor também pode vir do relatório de pedidos do SAP, em Compras.</p><button class="btn ${pri}">Salvar pedido</button></form>`;
+      case 'oc': return `<form data-acao="oc" class="stack-sm">${H()}<div class="grid2"><div><label class="f">Nº do pedido (OC)</label><input type="text" inputmode="numeric" name="numero" value="${esc(s.oc)}" placeholder="4500850346" autocomplete="off"></div><div><label class="f">Emitido em</label><input type="date" name="data" value="${s.data_oc || R.hoje()}" max="${R.hoje()}"></div></div><div><label class="f">Fornecedor</label><input type="text" name="forn" value="${esc(s.forn)}"></div><div class="grid2"><div><label class="f">Previsão de entrega</label><input type="date" name="prev" value="${esc(s.prev)}"></div><div><label class="f">Valor total do pedido</label><input type="text" inputmode="decimal" name="valor_oc" value="${s.oc_valor != null && (s.oc_moeda || 'BRL') === 'BRL' ? esc(numero(s.oc_valor)) : ''}" placeholder="R$ (opcional)" autocomplete="off"></div></div><p class="hint" style="margin:0">O valor também pode vir do relatório de pedidos do SAP, em Compras.</p>${camposClassificacao(s, principal ? 'oc' : 'oc2')}<button class="btn ${pri}">Salvar pedido</button></form>`;
       case 'previsao': return `<form data-acao="previsao" class="stack-sm">${H()}<div><label class="f">Nova previsão de entrega</label><input type="date" name="prev" value="${esc(s.prev)}"></div><button class="btn ${pri}">Salvar previsão</button></form>`;
+      case 'faturar': return `<form data-acao="faturar" class="stack-sm">${H()}<div class="grid2"><div><label class="f">Entregue/faturado em</label><input type="date" name="data" value="${R.hoje()}" max="${R.hoje()}"></div><div><label class="f">Nota fiscal <span class="muted small">(opcional)</span></label><input type="text" name="nf" maxlength="40" autocomplete="off"></div></div><button class="btn ${pri}">Marcar como entregue/faturado</button><p class="hint" style="margin:0">Depois disso, ${esc(nomeDe(s.por))} confirma se recebeu.</p></form>`;
+      case 'avisar': { const m = emailAviso([s]); return m ? `<a class="btn pri full" href="${esc(m)}">Avisar por e-mail</a><p class="hint">Abre o seu e-mail com a mensagem pronta. É só enviar.</p>` : ''; }
+      case 'desfazer-fat': return `<form data-acao="desfazer-fat">${H()}<p class="hint" style="margin:0 0 10px">Use se marcou por engano. A compra volta para “Entrega”.</p><button class="btn">Desfazer</button></form>`;
       case 'atraso': return `<form data-acao="atraso" class="stack-sm">${H()}<select name="motivo" aria-label="Motivo do atraso"><option value="">Escolha o motivo</option>${opcoes(c.motivos.filter((m) => m.ativo !== false), s.atraso_motivo, (m) => m.nome, (m) => m.nome)}</select><textarea name="texto" rows="2" placeholder="Detalhes (opcional)" aria-label="Detalhes">${esc(s.atraso_txt)}</textarea><button class="btn ${pri}">Salvar justificativa</button></form>`;
       case 'imob': return `<form data-acao="imob" class="stack-sm">${H()}<input type="text" name="numero" value="${esc(s.imob)}" placeholder="Nº do imobilizado ou ordem de investimento" aria-label="Número do imobilizado"><button class="btn">Salvar</button></form>`;
       case 'receber': return formReceber();
@@ -533,6 +562,7 @@ PAGINAS.s = ([sid]) => {
 
   let banner = '';
   if (R.problema(s)) banner = `<div class="banner late"><b>${esc(s.titulo)}: ${R.RECEB[s.rec].toLowerCase()}</b>${esc(s.rec_obs)}</div>`;
+  else if (!sup) { const [k, t, x] = R.compra(s); banner = `<div class="situacao se-${k}"><span class="kicker">Já foi comprado?</span><b>${esc(t)}</b><p>${esc(x)}${s.prev && e === 'oc' ? ` Previsão: ${dataCurta(s.prev)}.` : ''}</p></div>`; }
   else if (s.pend && aberta && sup) banner = `<div class="banner wait"><b>Devolvida ao solicitante para ajuste</b><div style="white-space:pre-wrap">${esc(s.pend)}</div></div>`;
   else if (pz.situacao === 'atrasada' && s.atraso_motivo) banner = `<div class="banner late"><b>${pz.texto}</b>Motivo: ${esc(s.atraso_motivo)}${s.atraso_txt ? `. ${esc(s.atraso_txt)}` : ''}</div>`;
 
@@ -548,7 +578,9 @@ PAGINAS.s = ([sid]) => {
         <span class="tiny muted">Informação errada ou faltando? Ele ${e === 'pendente' ? 'corrige' : 'responde'} e reenvia.</span></div>
         <dialog id="dlg-devolver"><div class="stack-sm"><h2>Devolver ao solicitante</h2><p class="muted small">${esc(nomeDe(s.por))} recebe a solicitação de volta com a sua mensagem.</p>${acao('devolver', true)}<button type="button" class="btn" data-close>Voltar</button></div></dialog>` : ''}
       ${outras.length ? `<details class="more" style="margin-top:20px"><summary>Outras ações</summary>${outras.map(([k, n]) => `<details class="act"><summary>${n}</summary><div class="body">${acao(k)}</div></details>`).join('')}</details>` : ''}
-      ${R.podeEditar(u, s) ? `<div style="margin-top:16px;padding-top:16px;border-top:1px solid var(--line)"><a class="link" href="#/editar/${s.id}">Editar solicitação</a></div>` : ''}</section>`;
+      ${R.podeEditar(u, s) ? `<div style="margin-top:16px;padding-top:16px;border-top:1px solid var(--line)"><a class="link" href="#/editar/${s.id}">Editar solicitação</a></div>` : ''}</section>
+      ${s.cancelada || nx.k === 'oc' ? '' : `<section class="card pad next"><h2>Conta e centro de custo</h2><p>Vêm do cadastro pelo código SAP. Mude só se precisar.</p>
+        <form data-acao="classificar" class="stack-sm">${H()}${camposClassificacao(s, 'cl')}<button class="btn full">Salvar</button></form></section>`}`;
   } else {
     let miolo;
     if (s.pend && aberta && R.podeResponder(u, s)) {
@@ -557,29 +589,33 @@ PAGINAS.s = ([sid]) => {
           : `<p class="small">Esta solicitação já tem a RC ${esc(s.rc)} no SAP, então não dá mais para editar. Responda abaixo o que precisa mudar e o comprador ajusta.</p>`}
         <form data-acao="reenviar" class="stack-sm">${H()}<textarea name="texto" rows="3" placeholder="O que você ajustou" aria-label="O que você ajustou"></textarea><input type="file" name="arquivos" multiple aria-label="Anexar arquivos"><button class="btn pri full">Reenviar ao comprador</button></form>`;
     } else if (R.podeReceber(u, s)) {
-      miolo = `<h2>Chegou?</h2><p>Confirme quando o material estiver com você.</p>${formReceber()}`;
+      miolo = `<h2>Você recebeu?</h2><p>O comprador marcou como entregue/faturado em ${dataCurta(s.data_fat)}${s.nf ? `, nota fiscal ${esc(s.nf)}` : ''}. Confirme o que chegou.</p>${formReceber()}`;
     } else if (dono && R.podeAvaliar(u, s)) {
       miolo = `<h2>Como foi o atendimento?</h2><p>Sua nota ajuda o time de compras a melhorar.</p>
         <form data-acao="avaliar" class="stack-sm">${H()}<div class="stars" role="radiogroup" aria-label="Nota de 1 a 5">${[5, 4, 3, 2, 1].map((n) => `<input type="radio" id="nota${n}" name="nota" value="${n}"><label for="nota${n}" title="${n}">★</label>`).join('')}</div>
         <textarea name="comentario" rows="2" placeholder="Comentário (obrigatório abaixo de ${nMin} estrelas)" aria-label="Comentário"></textarea><button class="btn pri full">Enviar avaliação</button></form>`;
     } else {
-      miolo = `<h2>O que acontece agora</h2><p style="margin-bottom:0">${esc(R.proximoPasso(s, s.resp ? nomeDe(s.resp) : null))}</p>`;
+      miolo = `<h2>O que acontece agora</h2><p style="margin-bottom:0">${esc(R.proximoPasso(s, s.resp ? nomeDe(s.resp) : null))}</p>${dono && e === 'oc' ? '<p class="hint">Já chegou e o app ainda não pediu a confirmação? Avise o comprador em “Conversa e histórico”.</p>' : ''}`;
     }
     lado = `<section class="card pad next">${miolo}<div style="display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:20px;padding-top:16px;border-top:1px solid var(--line)">
-      ${R.podeEditar(u, s) ? `<a class="link" href="#/editar/${s.id}">Editar</a>` : ''}<a class="link" href="${link('/nova', { de: s.id })}">Repetir compra</a>
+      ${R.podeEditar(u, s) ? `<a class="link" href="#/editar/${s.id}">Editar</a>` : ''}${dono ? `<a class="link" href="${link('/nova', { de: s.id })}">Repetir compra</a>` : '<span class="tiny muted">Você está só consultando.</span>'}
       ${dono && aberta && !R.podeEditar(u, s) && !s.pend ? `<span class="tiny muted" style="flex-basis:100%">Já tem RC, então não dá mais para editar. Precisa mudar algo? Escreva em “Conversa e histórico”, aqui embaixo, que o comprador ajusta.</span>` : ''}
       ${R.podeCancelar(u, s) ? '<button type="button" class="link warn" data-open="dlg-cancelar">Cancelar</button>' : ''}</div></section>
       <dialog id="dlg-cancelar"><form data-acao="cancelar" class="stack-sm">${H()}<h2>Cancelar solicitação</h2><textarea name="motivo" rows="3" placeholder="Por que não precisa mais?" aria-label="Motivo"></textarea>
         <div class="acts"><button type="button" class="btn" data-close>Voltar</button><button class="btn warn">Cancelar solicitação</button></div></form></dialog>`;
   }
 
-  const trk = [R.NOME[st] && `<span class="e">${{ pendente: 'Sem RC', rc: 'RC criada', oc: 'Pedido emitido', recebido: 'Entregue', cancelado: 'Cancelado' }[e]}</span>`,
+  const trk = [R.NOME[st] && `<span class="e">${{ pendente: 'Sem RC', rc: 'RC criada', oc: 'Pedido emitido', faturado: 'Entregue/faturado', recebido: 'Recebido', cancelado: 'Cancelado' }[e]}</span>`,
     s.rc && `<span class="num">RC ${esc(s.rc)}${s.item_rc ? ` · item ${s.item_rc}` : ''}</span>`, s.oc && `<span class="num">Pedido ${esc(s.oc)}</span>`,
     s.forn && `<span>${esc(s.forn)}</span>`, s.prev && e === 'oc' && `<span>Previsão ${dataCurta(s.prev)}</span>`,
+    s.data_fat && `<span>Entregue/faturado em ${dataCurta(s.data_fat)}${s.nf ? ` · NF ${esc(s.nf)}` : ''}</span>`,
     s.rec && `<span>${R.RECEB[s.rec]}${s.data_rec ? ` em ${dataCurta(s.data_rec)}` : ''}</span>`,
     s.cancelada && s.motivo_canc && `<span>${esc(s.motivo_canc)}</span>`].filter(Boolean).join('');
 
-  return `<a class="back" href="${sup ? '#/compras' : '#/minhas'}">← ${sup ? 'Compras' : 'Minhas solicitações'}</a>
+  const cc = ccDe(s);
+  const conta = contaDe(s);
+  const grupo = grupoDe(s);
+  return `<a class="back" href="${sup ? '#/compras' : dono ? '#/minhas' : '#/pendencias'}">← ${sup ? 'Compras' : dono ? 'Minhas solicitações' : 'Pendências'}</a>
   <div class="head" style="margin-bottom:24px"><div><h1>${esc(s.titulo)}</h1>
     <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:12px">${chipStatus(s)} ${chipPrazo(s)} ${alta(s)}${s.origem === 'sharepoint' ? ' <span class="tag t-mont" style="margin:0">SharePoint</span>' : ''}</div></div></div>
   <div class="det"><div class="col">
@@ -595,8 +631,10 @@ PAGINAS.s = ([sid]) => {
         <div><dt>Fazenda (centro)</dt><dd>${esc(s.centro)}${centroDe(s.centro)?.descricao ? `<small>${esc(centroDe(s.centro).descricao)}</small>` : ''}</dd></div>
         <div><dt>Precisa até</dt><dd>${dataCurta(s.precisa)}<small>Prioridade ${esc(R.PRIO[s.prio] || '')}</small></dd></div>
         <div><dt>Categoria</dt><dd>${esc(s.cat)}</dd></div>
-        ${s.cobrar ? `<div><dt>Cobrar no centro</dt><dd>${esc(s.cobrar)}<small>diferente do de entrega</small></dd></div>` : ''}
-        <div><dt>Código SAP</dt><dd class="num">${s.sap ? esc(s.sap) : '<span class="muted">Não informado</span>'}</dd></div>
+        <div><dt>Coordenador</dt><dd>${s.coord ? esc(s.coord) : '<span class="muted">Não informado</span>'}</dd></div>
+        <div><dt>Código SAP</dt><dd class="num">${s.sap ? esc(s.sap) : '<span class="muted">Não informado</span>'}${grupo ? `<small>${esc(grupo)}</small>` : ''}</dd></div>
+        ${consulta() ? `<div><dt>Conta contábil</dt><dd>${conta ? `${esc(conta.codigo)}<small>${esc(conta.nome || 'conta fora do cadastro')}${conta.manual ? ' · alterada' : ''}</small>` : '<span class="muted">Falta definir</span>'}</dd></div>
+        <div><dt>Centro de custo</dt><dd>${cc ? `${esc(cc.codigo)}<small>${esc(cc.nome || 'fora do cadastro')}${cc.manual ? ' · alterado' : ''}</small>` : '<span class="muted">Falta definir</span>'}</dd></div>` : ''}
       </dl>
       <div class="ficha-spec"><span class="lbl">Especificação</span>${s.marca || s.desc || urlSegura(s.link)
         ? `${s.marca ? `<p><b>Marca e modelo:</b> ${esc(s.marca)}</p>` : ''}${s.desc ? `<p style="white-space:pre-wrap">${esc(s.desc)}</p>` : ''}${urlSegura(s.link) ? `<p><a href="${esc(urlSegura(s.link))}" target="_blank" rel="noopener noreferrer">Abrir link de referência</a></p>` : ''}`
@@ -608,14 +646,15 @@ PAGINAS.s = ([sid]) => {
       ${s.forn_sug ? `<dt>Fornecedor sugerido</dt><dd>${esc(s.forn_sug)}</dd>` : ''}
       <dt>Responsável</dt><dd>${s.resp ? esc(nomeDe(s.resp)) : 'Ninguém assumiu ainda'}</dd>
       ${sup && slaRc != null ? `<dt>Prazo da RC</dt><dd>${slaRc ? `<span class="pz pz-no_prazo">Criada em até ${R.param(c, 'sla_rc_dias')} dias</span>` : `<span class="pz pz-atrasada">Passou de ${R.param(c, 'sla_rc_dias')} dias</span>`}</dd>` : ''}
+      ${sup && s.pend && e === 'pendente' ? '<dt>Prazo da RC</dt><dd>Parado enquanto está devolvida</dd>' : ''}${s.prazo_exc ? `<dt>Prazo menor liberado</dt><dd>${esc(s.prazo_exc)}</dd>` : ''}
       ${s.cat === 'CAPEX' ? `<dt>Imobilizado / OI</dt><dd>${esc(s.imob || 'Pendente')}</dd>` : ''}
       ${s.atraso_motivo ? `<dt>Motivo do atraso</dt><dd>${esc(s.atraso_motivo)}${s.atraso_txt ? `<div class="small muted">${esc(s.atraso_txt)}</div>` : ''}</dd>` : ''}
       ${s.nota ? `<dt>Avaliação</dt><dd>${'★'.repeat(s.nota)}<span class="muted">${'★'.repeat(5 - s.nota)}</span>${s.nota_txt ? `<div class="small">“${esc(s.nota_txt)}”</div>` : ''}</dd>` : ''}
       ${docs.length ? `<dt>Anexos</dt><dd><ul class="files">${docs.map((a) => `<li><button class="link" data-click="baixar" data-caminho="${esc(a.caminho)}" data-nome="${esc(a.nome)}">${esc(a.nome)}</button><span class="tiny muted">${a.tipo === 'foto' ? 'foto · ' : ''}${Math.max(1, Math.round(a.tam / 1024))} KB</span></li>`).join('')}</ul></dd>` : ''}
     </dl><p class="tiny muted" style="margin-top:18px">${esc(s.cod)}${s.origem === 'sharepoint' ? ' · importada do SharePoint' : ''}</p></section>
     <section class="card pad" id="historico"><h2 style="margin-bottom:8px">Conversa e histórico</h2>
-      <form data-acao="comentar" class="stack-sm" style="margin:12px 0 8px">${H()}<textarea name="texto" rows="2" placeholder="Escreva para ${sup && !dono ? 'o solicitante' : 'o comprador'}" aria-label="Comentário"></textarea>
-        <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:space-between;align-items:center"><input type="file" name="arquivo" aria-label="Anexar arquivo"><button class="btn">Comentar</button></div></form>
+      ${R.podeComentar(u, s) ? `<form data-acao="comentar" class="stack-sm" style="margin:12px 0 8px">${H()}<textarea name="texto" rows="2" placeholder="Escreva para ${sup && !dono ? 'o solicitante' : 'o comprador'}" aria-label="Comentário"></textarea>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:space-between;align-items:center"><input type="file" name="arquivo" aria-label="Anexar arquivo"><button class="btn">Comentar</button></div></form>` : ''}
       <ul class="timeline">${[...(s.hist || [])].reverse().map((h) => `<li class="${h.tipo}"><span class="av ${h.por ? '' : 'sys'}">${h.por ? esc(iniciais(nomeDe(h.por))) : '·'}</span><div>
         <div class="who"><b>${h.por ? esc(nomeDe(h.por)) : 'Sistema'}</b> · ${dataHora(h.em)}${h.tipo === 'pendencia' ? ' · devolveu para ajuste' : h.tipo === 'resposta' ? ' · ajustou e reenviou' : ''}</div>
         <div class="txt">${esc(h.txt)}</div></div></li>`).join('')}</ul></section>
@@ -632,13 +671,15 @@ PAGINAS.s = ([sid]) => {
 const ABAS = dic({
   montar: ['Montar RC', 'Linhas que ainda precisam de RC, da mais urgente para a menos. Junte as do mesmo destino numa RC só.'],
   suprimentos: ['Com Suprimentos', 'Linhas que já têm RC e esperam o pedido do Suprimentos. Importe o relatório de pedidos do SAP ou lance o número do pedido.'],
-  entrega: ['Entrega', 'Pedidos emitidos, esperando a entrega. Mantenha a previsão em dia; o solicitante confirma quando chegar.'],
+  entrega: ['Entrega', 'Pedidos emitidos, esperando a entrega. Quando o fornecedor entregar ou faturar, marque aqui e o solicitante é avisado.'],
+  confirmar: ['A confirmar', 'Entregues ou faturados, esperando o solicitante confirmar que recebeu.'],
   devolvidas: ['Devolvidas', 'Com o solicitante para ajuste.'],
 });
 const NOME_URG = dic({ atrasada: 'Atrasada', critica: 'Prazo curto', apertada: 'Apertada', ok: 'Com folga' });
-const FOCOS = dic({ sla_rc: 1, sla_pedido: 1, prev_vencida: 1, justificar: 1, problemas: 1 });
+const FOCOS = dic({ sem_conta: 1, sla_rc: 1, sla_pedido: 1, prev_vencida: 1, justificar: 1, problemas: 1 });
 const noFoco = (s, f) => (f === 'sla_rc' ? R.rcNoSla(cad(), s) === false
-  : f === 'sla_pedido' ? !!(s.rc && !s.oc && s.data_rc && R.dias(s.data_rc, R.hoje()) > R.param(cad(), 'sla_pedido_dias'))
+  : f === 'sem_conta' ? !contaDe(s) || !ccDe(s)
+  : f === 'sla_pedido' ? !R.pedidoNoSla(cad(), s)
   : f === 'prev_vencida' ? !!(s.oc && s.prev && !s.rec && s.prev < R.hoje())
   : f === 'justificar' ? R.precisaJustificar(s) : f === 'problemas' ? R.problema(s) : true);
 function filtrar(lista, q) {
@@ -649,10 +690,6 @@ function filtrar(lista, q) {
 // Vai para a área de transferência e é colado no SAP ou no Excel: uma tabulação no meio empurraria as colunas
 // (quantidade no lugar do centro de custo) e um texto que começa com = + - @ viraria fórmula.
 const limpo = (v) => String(v ?? '').replace(/[\t\r\n\v\f\u0085\u2028\u2029]+/g, ' ').replace(/^[\s=+\-@]+/, '').trim();
-const sapLinha = (s, item) => [item, limpo(s.titulo).slice(0, 40), numero(s.qtd), limpo(s.un), limpo(s.centro), limpo(s.cobrar || s.centro), R.dia(s.precisa).split('-').reverse().join('.'),
-  limpo(s.sap), limpo([s.emb && `Embalagem com ${s.emb}`, s.forn_sug && `Fornecedor sugerido: ${s.forn_sug}`, s.para && `Para: ${s.para}`].filter(Boolean).join('; ')),
-  limpo(nomeDe(s.por)), limpo(s.cod)].filter((x) => x !== undefined).join('\t');
-const SAP_CAB = ['Texto breve', 'Quantidade', 'UM', 'Centro', 'Centro de custo', 'Data de remessa', 'Material', 'Observação', 'Requisitante', 'Solicitação'];
 
 function itemCel(s) {
   const m = Dados.montagens().find((x) => x.itens.includes(s.id));
@@ -661,7 +698,7 @@ function itemCel(s) {
   return `<a class="nm" href="#/s/${s.id}">${esc(s.titulo)}</a>
     <div class="spec"><b>${esc(qtdTexto(s))}</b>${s.marca ? ` · ${esc(s.marca)}` : ''}${s.sap ? ` · SAP ${esc(s.sap)}` : ''}${s.cat === 'CAPEX' ? ' · <span class="capex">CAPEX</span>' : ''}</div>
     ${dica}
-    ${s.cobrar ? `<span class="tag t-cc" title="Centro de custo diferente do de entrega">Cobrar em ${esc(s.cobrar)}</span>` : ''}${s.para ? `<span class="tag t-para">Para ${esc(s.para)}</span>` : ''}${s.forn_sug ? `<span class="tag t-forn" title="Fornecedor sugerido">${esc(s.forn_sug)}</span>` : ''}
+    ${s.rc ? linhaConta(s) : ''}${s.para ? `<span class="tag t-para">Para ${esc(s.para)}</span>` : ''}${s.forn_sug ? `<span class="tag t-forn" title="Fornecedor sugerido">${esc(s.forn_sug)}</span>` : ''}
     ${s.retornou_em ? '<span class="tag t-volta">Voltou do ajuste</span>' : ''}${m ? `<a class="tag t-mont" href="#/montagem/${m.id}">Na RC em montagem</a>` : ''}`;
 }
 const quem = (s, comDestino = false) => `<b>${esc(nomeDe(s.por))}</b><div class="tiny muted">${esc(s.dep)}${comDestino && s.centro !== s.dep ? ` · ${esc(s.centro)}` : ''}</div>`;
@@ -691,6 +728,7 @@ PAGINAS.compras = (_, q) => {
     ['centro', 'Fazenda', (s) => s.centro, (v) => rotuloCentro(v)],
     ['dep', 'Setor', (s) => s.dep, (v) => v],
     ['por', 'Quem pediu', (s) => s.por, (v) => nomeDe(v)],
+    ['coord', 'Coordenador', (s) => s.coord, (v) => v],
     ['urg', 'Urgência', (s) => R.urgencia(s, pz).nivel, (v) => NOME_URG[v] || v, Object.keys(NOME_URG)],
     ['prio', 'Prioridade', (s) => s.prio, (v) => R.PRIO[v] || v, Object.keys(R.PRIO)],
     ['cat', 'Categoria', (s) => s.cat, (v) => v, ['OPEX', 'CAPEX']],
@@ -699,8 +737,8 @@ PAGINAS.compras = (_, q) => {
   const base = filtrar(Dados.todas().filter(R.aberta), { q: q.q });
   let abertas = base.filter((s) => passa(s));
   const foco = FOCOS[q.foco] ? q.foco : null;
-  const etapaDe = (s) => (s.pend ? 'devolvidas' : { pendente: 'montar', rc: 'suprimentos', oc: 'entrega' }[R.etapaItem(s)]);
-  const dividir = (ls) => { const o = { montar: [], suprimentos: [], entrega: [], devolvidas: [] }; for (const s of ls) o[etapaDe(s)]?.push(s); return o; };
+  const etapaDe = (s) => (s.pend ? 'devolvidas' : { pendente: 'montar', rc: 'suprimentos', oc: 'entrega', faturado: 'confirmar' }[R.etapaItem(s)]);
+  const dividir = (ls) => { const o = { montar: [], suprimentos: [], entrega: [], confirmar: [], devolvidas: [] }; for (const s of ls) o[etapaDe(s)]?.push(s); return o; };
   const atrasada = (s) => R.urgencia(s, pz).nivel === 'atrasada';
   const Lt = dividir(abertas); // sem o destaque escolhido: é a base dos contadores
   abertas = abertas.filter((s) => noFoco(s, foco));
@@ -735,11 +773,14 @@ PAGINAS.compras = (_, q) => {
   const tAtr = tile(T.filter(atrasada).length, 'data de entrega vencida', fx({ urg: q.urg === 'atrasada' ? '' : 'atrasada' }), true, q.urg === 'atrasada');
   const tTodas = (rot) => tile(T.length, rot, fx({ foco: '', urg: '' }), false, !foco && !q.urg);
   const qtdDe = (k) => new Set(T.map((s) => s[k])).size;
+  const tExcel = (rot) => (L[aba].length ? `<button type="button" class="rs xls" data-click="excel-aba" title="Baixa em Excel as linhas desta tela, com os filtros escolhidos"><b>⇩</b><span>${rot}</span></button>` : '');
+  App.linhasAba = L[aba].map((s) => s.id);
   const resumo = {
-    montar: () => [tTodas('linhas esperando RC'), tFoco('sla_rc', `passaram de ${metaRc} dias sem RC`), tAtr, tFoco('justificar', 'atrasos sem justificativa')],
-    suprimentos: () => [tTodas(`linhas em ${plural(qtdDe('rc'), 'RC', 'RCs')} sem pedido`), tFoco('sla_pedido', `há mais de ${metaPed} dias com o Suprimentos`), tAtr,
+    montar: () => [tTodas('linhas esperando RC'), tFoco('sla_rc', `passaram de ${metaRc} dias sem RC`), tAtr, tFoco('justificar', 'atrasos sem justificativa'), tExcel('Excel do que falta abrir RC')],
+    suprimentos: () => [tTodas(`linhas em ${plural(qtdDe('rc'), 'RC', 'RCs')} sem pedido`), tFoco('sla_pedido', `há mais de ${metaPed} dias com o Suprimentos`), tAtr, tFoco('sem_conta', 'sem conta ou centro de custo'), tExcel('Excel do que falta comprar'),
       `<label class="rs imp" title="Relatório de pedidos do SAP (ME2N) em .xlsx: lança o pedido e o valor comprado em cada solicitação"><b>⇪</b><span>Importar pedidos do SAP</span><input type="file" accept=".xlsx,.csv,.txt" data-relatorio-sap hidden></label>`],
-    entrega: () => [tTodas(`linhas em ${plural(qtdDe('oc'), 'pedido', 'pedidos')}`), tFoco('prev_vencida', 'previsão de entrega vencida'), tAtr, tFoco('problemas', 'com problema na entrega')],
+    entrega: () => [tTodas(`linhas em ${plural(qtdDe('oc'), 'pedido', 'pedidos')}`), tFoco('prev_vencida', 'previsão de entrega vencida'), tAtr, tFoco('problemas', 'com problema na entrega'), tFoco('sem_conta', 'sem conta ou centro de custo'), tExcel('Baixar em Excel')],
+    confirmar: () => [tTodas(`linhas de ${plural(qtdDe('por'), 'pessoa', 'pessoas')} esperando confirmação`), tExcel('Baixar em Excel')],
   }[aba];
   const faixa = resumo ? `<div class="resumo">${resumo().join('')}</div>` : '';
 
@@ -768,11 +809,11 @@ PAGINAS.compras = (_, q) => {
     if (lista.length) {
       corpo += `<form data-acao="juntar" id="lote">
         <div class="card scroll"><table class="lote total"><thead><tr><th class="ck"><input type="checkbox" data-todos="all" aria-label="Selecionar todas"></th><th>Urgência</th><th>Item</th><th>Quem pediu</th><th>Destino</th><th class="n">Precisa até</th></tr></thead><tbody>
-        ${lista.map((s) => { const u = R.urgencia(s, pz); const d = R.dias(s.criado, R.hoje()); return `<tr data-g="all" data-destino="${esc(s.centro)}" data-sap="${esc(sapLinha(s))}">
+        ${lista.map((s) => { const u = R.urgencia(s, pz); const d = R.dias(s.criado, R.hoje()); return `<tr data-g="all" data-destino="${esc(s.centro)}" data-sap="${s.id}">
           <td class="ck"><input type="checkbox" name="itens" value="${s.id}" aria-label="Selecionar ${esc(s.titulo)}"></td>
           <td>${chipUrg(u)}<div class="tiny muted" style="margin-top:4px">${R.PRIO[s.prio]}</div></td>
           <td>${itemCel(s)}</td>
-          <td class="who"><b>${esc(nomeDe(s.por))}</b><div class="tiny muted">${esc(s.dep)} · ${d === 0 ? 'pediu hoje' : d === 1 ? 'ontem' : `há ${d} d`}</div></td>
+          <td class="who"><b>${esc(nomeDe(s.por))}</b><div class="tiny muted">${esc(s.dep)}${s.coord ? ` · coord. ${esc(s.coord)}` : ''} · ${d === 0 ? 'pediu hoje' : d === 1 ? 'ontem' : `há ${d} d`}</div></td>
           <td class="dest" title="${esc(rotuloCentro(s.centro))}"><b>${esc(s.centro)}</b><div class="tiny muted">${esc(s.cat)}</div></td>
           <td class="quando n"><b class="num">${dataCurta(s.precisa)}</b><div class="tiny">${u.texto}</div></td></tr>`; }).join('')}
         </tbody></table></div>
@@ -798,6 +839,13 @@ PAGINAS.compras = (_, q) => {
       <div class="tiny muted"><b>${esc(nomeDe(s.por))}</b> · ${esc(s.centro)} · devolvida em ${dataCurta(s.pend_em)}${s.rc ? ` · RC ${esc(s.rc)} item ${s.item_rc}` : ''}</div><div class="q">${esc(s.pend)}</div></div>
       <div class="quando">${chipUrg(u)}<div class="tiny">${u.texto}</div></div></li>`; }).join('')}</ul></div>`
       : '<div class="card empty"><h2>Nada devolvido</h2><p>Nenhuma solicitação esperando ajuste do solicitante.</p></div>';
+  } else if (aba === 'confirmar') {
+    const g = new Map();
+    for (const s of L.confirmar.sort((a, b) => a.data_fat.localeCompare(b.data_fat))) g.set(s.por, [...(g.get(s.por) || []), s]);
+    corpo = fbar + ([...g].map(([por, linhas]) => { const m = emailAviso(linhas); return `<section class="card grp sect"><header><span><b>${esc(nomeDe(por))}</b> <span class="muted">· ${plural(linhas.length, 'item para confirmar', 'itens para confirmar')}</span></span>${m ? `<a class="btn sm" href="${esc(m)}">Avisar por e-mail</a>` : ''}</header>
+      <div class="scroll"><table class="lote"><tbody>${linhas.map((s) => `<tr><td>${itemCel(s)}</td><td class="tiny num">Pedido ${esc(s.oc)}${s.forn ? `<br><span class="muted">${esc(s.forn)}</span>` : ''}</td>
+        <td class="quando n">Entregue/faturado em <b class="num">${dataCurta(s.data_fat)}</b><div class="tiny muted">${R.urgencia(s, pz).texto}</div></td></tr>`).join('')}</tbody></table></div></section>`; }).join('')
+      || '<div class="card empty"><h2>Nada para confirmar</h2><p>Os pedidos marcados como entregues ou faturados aparecem aqui até o solicitante confirmar.</p></div>');
   } else {
     const ls = L[aba];
     const chave = aba === 'suprimentos' ? 'rc' : 'oc';
@@ -812,7 +860,7 @@ PAGINAS.compras = (_, q) => {
         const centros = [...new Set(gr.linhas.map((s) => s.centro))].join(', ');
         let sub;
         if (aba === 'suprimentos') {
-          const d = l0.data_rc ? R.dias(l0.data_rc, R.hoje()) : null;
+          const d = l0.data_rc ? R.dias(R.inicioPedido(l0), R.hoje()) : null;
           sub = [l0.data_rc && `criada em ${dataCurta(l0.data_rc)}`, d != null && `<b class="${d > metaPed ? 'pz pz-atrasada' : ''}">${d === 0 ? 'chegou hoje ao Suprimentos' : `há ${d} d com o Suprimentos`}</b>`, esc(centros)];
         } else {
           const d = l0.data_oc ? R.dias(l0.data_oc, R.hoje()) : null;
@@ -828,9 +876,12 @@ PAGINAS.compras = (_, q) => {
             <td class="quando n">${chipUrg(u)}<div class="tiny">Até <b class="num">${dataCurta(s.precisa)}</b></div></td></tr>`; }).join('')}</tbody></table></div></section>`;
       }).join('')}</div>
       <div class="lotebar" id="lotebar" hidden><span><b data-n>0 linhas</b> <span class="aviso" data-aviso hidden>· destinos diferentes</span></span>
-        <span class="acts"><button type="button" class="btn pri" data-open="dlg-lote">${aba === 'suprimentos' ? 'Lançar pedido do Suprimentos' : 'Atualizar previsão'}</button></span></div>
+        <span class="acts"><button type="button" class="btn ${aba === 'suprimentos' ? 'pri' : ''}" data-open="dlg-lote">${aba === 'suprimentos' ? 'Lançar pedido do Suprimentos' : 'Atualizar previsão'}</button>${aba === 'entrega' ? '<button type="button" class="btn pri" data-open="dlg-fat">Marcar entregue/faturado</button>' : ''}</span></div>
+      ${aba === 'entrega' ? `<dialog id="dlg-fat"><div class="stack-sm"><h2>Entregue/faturado · <span data-n-curto>0</span> linhas</h2><p class="muted small">Quem pediu vê o aviso no app e confirma se recebeu.</p>
+        <div class="grid2"><div><label class="f">Entregue/faturado em</label><input type="date" name="data" value="${R.hoje()}" max="${R.hoje()}"></div><div><label class="f">Nota fiscal <span class="muted small">(opcional)</span></label><input type="text" name="nf" maxlength="40" autocomplete="off"></div></div>
+        <div class="acts"><button type="button" class="btn" data-close>Voltar</button><button class="btn pri" data-acao="faturar">Marcar</button></div></div></dialog>` : ''}
       <dialog id="dlg-lote"><div class="stack-sm">${aba === 'suprimentos'
-        ? `<h2>Pedido do Suprimentos · <span data-n-curto>0</span> linhas</h2><p class="muted small">Lance o número do pedido (OC) que o Suprimentos emitiu para estas linhas.</p>
+        ? `<h2>Pedido do Suprimentos · <span data-n-curto>0</span> linhas</h2><p class="muted small">Lance o número do pedido (OC) que o Suprimentos emitiu para estas linhas. A conta e o centro de custo de cada uma vêm do cadastro; para mudar, abra a linha.</p>
           <div class="grid2"><div><label class="f">Nº do pedido (OC)</label><input type="text" inputmode="numeric" name="numero" placeholder="4500850346" autocomplete="off"></div>
           <div><label class="f">Emitido em</label><input type="date" name="data" value="${R.hoje()}" max="${R.hoje()}"></div>
           <div><label class="f">Fornecedor</label><input type="text" name="forn"></div><div><label class="f">Previsão de entrega</label><input type="date" name="prev"></div></div>
@@ -899,10 +950,10 @@ PAGINAS.montagem = ([mid]) => {
     <p class="sub"><b>${linhas.length}</b> ${linhas.length === 1 ? 'linha' : 'linhas'} de <b>${np}</b> ${np === 1 ? 'pessoa' : 'pessoas'} · montada por ${esc(nomeDe(m.por))} em ${dataCurta(m.criado)}</p>
     ${centros.length > 1 || cats.length > 1 ? `<p class="warnline">Atenção: esta RC mistura ${centros.length > 1 ? `destinos (${esc(centros.join(', '))})` : ''}${centros.length > 1 && cats.length > 1 ? ' e ' : ''}${cats.length > 1 ? 'OPEX e CAPEX' : ''}. Confira se o SAP aceita.</p>` : ''}</div></div>
   <div class="det"><div class="col">
-    <section class="card" id="rcmont" data-sap-cab="${esc(['Item RC', ...SAP_CAB].join('\t'))}">
+    <section class="card" id="rcmont">
       <div class="pad" style="padding-bottom:6px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><h2>Linhas da RC</h2><span class="tiny muted">Na ordem em que vão entrar na RC (mais urgente primeiro).</span></div>
       ${linhas.length ? `<div class="scroll"><table class="lote total"><thead><tr><th class="n">Item</th><th>Material</th><th>Quem pediu</th><th>Destino</th><th class="n">Precisa até</th><th></th></tr></thead><tbody>
-      ${linhas.map((s, i) => { const u = R.urgencia(s, pz); return `<tr data-sap="${esc(sapLinha(s, (i + 1) * 10))}"><td class="n num muted">${(i + 1) * 10}</td>
+      ${linhas.map((s, i) => { const u = R.urgencia(s, pz); return `<tr data-sap="${s.id}"><td class="n num muted">${(i + 1) * 10}</td>
         <td><a class="nm" href="#/s/${s.id}">${esc(s.titulo)}</a><div class="spec"><b>${esc(qtdTexto(s))}</b>${s.marca ? ` · ${esc(s.marca)}` : ''}${s.sap ? ` · SAP ${esc(s.sap)}` : ''}</div>${s.desc ? `<div class="spec">${esc(s.desc.slice(0, 90))}</div>` : ''}</td>
         <td class="who">${quem(s)}</td><td class="dest"><b>${esc(s.centro)}</b></td>
         <td class="quando n"><b class="num">${dataCurta(s.precisa)}</b><div><span class="urg u-${u.nivel}">${u.texto}</span></div></td>
@@ -930,7 +981,7 @@ PAGINAS.montagem = ([mid]) => {
 
 // ------------------------------------------------------------------ histórico
 PAGINAS.historico = (_, q) => {
-  if (!comprador()) return PAGINAS.minhas([], {});
+  if (!consulta()) return PAGINAS.minhas([], {});
   const lista = filtrar(Dados.todas().filter((s) => !R.aberta(s)), q)
     .sort((a, b) => (b.data_rec || R.dia(b.criado)).localeCompare(a.data_rec || R.dia(a.criado)) || b.criado.localeCompare(a.criado));
   const por = 100;
@@ -938,7 +989,7 @@ PAGINAS.historico = (_, q) => {
   const pagina = Math.min(Math.max(+q.pagina || 1, 1), paginas);
   const filtros = { q: q.q, dep: q.dep, origem: q.origem };
   const ver = lista.slice((pagina - 1) * por, pagina * por);
-  return `<div class="head"><div><h1>Histórico</h1><p class="muted">Solicitações entregues e canceladas. ${lista.length} no total.</p></div>
+  return `<div class="head"><div><h1>Histórico</h1><p class="muted">Solicitações recebidas e canceladas. ${lista.length} no total.</p></div>
     <button class="btn" data-click="exportar">Exportar para Excel</button></div>
   <form class="filters" data-busca="historico" role="search" style="margin-bottom:24px">
     <input type="search" name="q" value="${esc(q.q || '')}" placeholder="Buscar item, RC, pedido, fornecedor ou pessoa" aria-label="Buscar">
@@ -957,12 +1008,10 @@ PAGINAS.historico = (_, q) => {
 
 // ------------------------------------------------------------------ painel
 PAGINAS.painel = (_, q) => {
-  if (!comprador()) return PAGINAS.minhas([], {});
+  if (!consulta()) return PAGINAS.minhas([], {});
   const c = cad();
-  const periodo = q.periodo || '12m';
-  const h = R.hoje();
-  const inicios = dic({ '90d': R.somar(h, -90), '12m': R.somar(h, -365), ano: `${h.slice(0, 4)}-01-01`, tudo: null });
-  const inicio = periodo in inicios ? inicios[periodo] : inicios['12m'];
+  const periodo = NOME_PERIODO[q.periodo] ? q.periodo : '12m';
+  const inicio = inicioPeriodo(periodo);
   const lista = Dados.todas().filter((s) => (!q.dep || s.dep === q.dep) && (!inicio || R.dia(s.criado) >= inicio));
   const abertas = lista.filter(R.aberta);
   const atrasadas = abertas.filter((s) => R.prazo(s).situacao === 'atrasada');
@@ -974,7 +1023,6 @@ PAGINAS.painel = (_, q) => {
   const meses = dic();
   lista.forEach((s) => { const m = s.criado.slice(0, 7); meses[m] = (meses[m] || 0) + 1; });
   const porMes = Object.entries(meses).sort().slice(-12);
-  const maxMes = Math.max(1, ...porMes.map(([, n]) => n));
   const deps = dic();
   for (const s of lista) {
     const d = (deps[s.dep] ||= { qtd: 0, atrasadas: 0, ok: 0, n: 0 });
@@ -996,12 +1044,13 @@ PAGINAS.painel = (_, q) => {
   }
   return `<div class="head"><div><h1>${atrasadas.length ? `${plural(atrasadas.length, 'compra atrasada', 'compras atrasadas')} agora` : 'Nenhuma compra atrasada agora'}</h1>
     <p class="muted">${lista.length} solicitações no período, ${abertas.length} ainda em andamento. ${T.ocs ? `${moeda(T.ped(T.comOc))} em pedidos.` : ''}</p></div>
-    <form class="filters" data-busca="painel"><select name="periodo" aria-label="Período" data-auto>${opcoes([['90d', 'Últimos 90 dias'], ['12m', 'Últimos 12 meses'], ['ano', 'Este ano'], ['tudo', 'Todo o histórico']], periodo, (x) => x[0], (x) => x[1])}</select>
+    <form class="filters" data-busca="painel">${seletorPeriodo(periodo)}
       <select name="dep" aria-label="Departamento" data-auto><option value="">Todos os departamentos</option>${opcoes(c.departamentos.map((d) => d.nome), q.dep)}</select></form></div>
+  ${botoesPdf('Painel de compras', `${NOME_PERIODO[periodo]}${q.dep ? ` · ${q.dep}` : ''}`)}
   ${secaoTotais(T)}
-  <h2 class="sect-t">Prazos e qualidade</h2>
-  <div class="kpis">
-    <a class="card kpi ${atrasadas.length ? 'alert' : ''}" href="${link('/compras', { urg: 'atrasada' })}" style="text-decoration:none;color:inherit"><div class="l">Atrasadas agora</div><div class="v">${atrasadas.length}</div><div class="s">de ${abertas.length} em andamento</div></a>
+  <h2 class="sect-t" data-ind>Prazos e qualidade</h2>
+  <div class="kpis" data-ind>
+    <a class="card kpi ${atrasadas.length ? 'alert' : ''}" href="${comprador() ? link('/compras', { urg: 'atrasada' }) : '#/pendencias'}" style="text-decoration:none;color:inherit"><div class="l">Atrasadas agora</div><div class="v">${atrasadas.length}</div><div class="s">de ${abertas.length} em andamento</div></a>
     <div class="card kpi"><div class="l">RC criada no prazo</div><div class="v">${pct(sla.filter(Boolean).length, sla.length)}</div><div class="s">em até ${R.param(c, 'sla_rc_dias')} dias · ${sla.length} solicitações</div></div>
     <div class="card kpi"><div class="l">Entregue no prazo</div><div class="v">${pct(ent.filter((x) => x === 'entregue_no_prazo').length, ent.length)}</div><div class="s">na data pedida · ${ent.length} entregas com data</div></div>
     <div class="card kpi"><div class="l">Nota das compras</div><div class="v">${notas.length ? (notas.reduce((a, b) => a + b, 0) / notas.length).toFixed(1).replace('.', ',') : '—'}</div><div class="s">${notas.length} avaliações, de 1 a 5</div></div>
@@ -1013,7 +1062,7 @@ PAGINAS.painel = (_, q) => {
     <div class="flowleg"><div><i style="background:#718c91"></i><b>Abertura → RC</b><span class="muted">${et.rc[1]} medições</span></div><div><i style="background:#6a8479"></i><b>RC → pedido</b><span class="muted">${et.oc[1]} medições</span></div><div><i style="background:#527345"></i><b>Pedido → entrega</b><span class="muted">${et.entrega[1]} medições</span></div></div>`
     : '<p class="muted" style="margin-top:16px">Ainda não há datas de RC, pedido e entrega suficientes no período. Os dados antigos do SharePoint não têm essas datas; elas passam a ser medidas pelo app.</p>'}</section>
   <div class="grid2 sect">
-    <section class="card pad"><h2>Novas solicitações por mês</h2>${porMes.length ? `<div class="cols" role="img" aria-label="Solicitações por mês">${porMes.map(([m, n]) => `<div><b>${n}</b><i style="height:${((100 * n) / maxMes).toFixed(1)}%"></i><span>${m.slice(5)}/${m.slice(2, 4)}</span></div>`).join('')}</div>` : '<p class="muted" style="margin-top:16px">Sem dados no período.</p>'}</section>
+    <section class="card pad"><h2>Novas solicitações por mês</h2>${porMes.length ? mesesCols(porMes, 'Solicitações por mês') : '<p class="muted" style="margin-top:16px">Sem dados no período.</p>'}</section>
     <section class="card pad"><h2 style="margin-bottom:20px">Principais motivos de atraso</h2>${motTop.length ? `<div class="bars">${motTop.map(([n, v]) => `<div class="bar"><span>${esc(n)}</span><span class="b"><i style="width:${((100 * v) / motTop[0][1]).toFixed(1)}%"></i></span><span class="v">${v}</span></div>`).join('')}</div>` : '<p class="muted">Nenhum atraso justificado no período.</p>'}</section>
   </div>
   <section class="card sect"><div class="pad" style="padding-bottom:8px"><h2>Por departamento</h2></div><div class="scroll"><table class="stack"><thead><tr><th>Departamento</th><th class="n">Solicitações</th><th class="n">Atrasadas agora</th><th class="n">Entregue no prazo</th><th class="n">Solicitado</th><th class="n">Executado</th></tr></thead><tbody>
@@ -1030,22 +1079,29 @@ PAGINAS.senha = () => `<div style="max-width:460px"><div class="head"><div><h1>$
     <div><label class="f" for="conf">Repita a nova senha</label><input type="password" id="conf" name="conf" autocomplete="new-password" required></div>
     <button class="btn pri full">Salvar senha</button></form></div>`;
 
-PAGINAS.admin = ([qual]) => {
+PAGINAS.admin = ([qual], q) => {
   if (App.usuario.papel !== 'admin') return '<div class="card empty"><h2>Só para administradores</h2></div>';
   const c = cad();
   const chaves = Dados.chaves();
   if (qual === 'cadastros') {
-    const lista = (titulo, nome, itens, campos) => `<section class="card pad sect"><h2 style="margin-bottom:14px">${titulo}</h2>
+    const ESCOLHA = { grupo: ['Contagem', 'Embalagem', 'Medida', 'Serviço'], centro: ['', ...c.centros.map((x) => x.codigo)], dep: ['', ...c.departamentos.map((x) => x.nome)] };
+    const rotE = (x) => x || '—';
+    const lista = (titulo, nome, itens, campos, nota) => `<section class="card pad sect"><h2 style="margin-bottom:14px">${titulo}</h2>${nota ? `<p class="muted small" style="margin:-8px 0 14px">${nota}</p>` : ''}${BASES[nome] ? barraBase(nome) : ''}
       <form data-acao="cad-salvar" data-lista="${nome}"><div class="scroll"><table><thead><tr>${campos.map(([, n]) => `<th>${n}</th>`).join('')}<th class="n">Ativo</th></tr></thead><tbody>
-      ${itens.map((x, i) => `<tr>${campos.map(([k], j) => `<td>${j === 0 ? `<b>${esc(x[k])}</b>` : k === 'grupo' ? `<select name="${i}-${k}">${opcoes(['Contagem', 'Embalagem', 'Medida', 'Serviço'], x[k])}</select>` : `<input type="text" name="${i}-${k}" value="${esc(x[k])}">`}</td>`).join('')}
+      ${itens.map((x, i) => `<tr>${campos.map(([k], j) => `<td>${j === 0 ? `<b>${esc(x[k])}</b>` : ESCOLHA[k] ? `<select name="${i}-${k}" aria-label="${campos[j][1]}">${opcoes(ESCOLHA[k], x[k] || '', (y) => y, rotE)}</select>` : `<input type="text" name="${i}-${k}" value="${esc(x[k])}">`}</td>`).join('')}
         <td class="n"><input type="checkbox" name="${i}-ativo" ${x.ativo !== false ? 'checked' : ''} aria-label="Ativo"></td></tr>`).join('')}
-      <tr>${campos.map(([k, n]) => `<td>${k === 'grupo' ? `<select name="novo-${k}">${opcoes(['Contagem', 'Embalagem', 'Medida', 'Serviço'], 'Contagem')}</select>` : `<input type="text" name="novo-${k}" placeholder="Novo: ${n.toLowerCase()}">`}</td>`).join('')}<td></td></tr>
+      <tr>${campos.map(([k, n]) => `<td>${ESCOLHA[k] ? `<select name="novo-${k}" aria-label="Novo: ${n.toLowerCase()}">${opcoes(ESCOLHA[k], ESCOLHA[k][0], (y) => y, rotE)}</select>` : `<input type="text" name="novo-${k}" placeholder="Novo: ${n.toLowerCase()}">`}</td>`).join('')}<td></td></tr>
       </tbody></table></div><button class="btn" style="margin-top:14px">Salvar ${titulo.toLowerCase()}</button></form></section>`;
     return `<div class="head"><div><h1>Cadastros</h1><p class="muted">Desative em vez de apagar: o histórico continua mostrando o nome.</p></div></div>
       <section class="card pad"><h2>Prazos e regras</h2><p class="muted small" style="margin:6px 0 18px">Valem para todo mundo assim que você salvar.</p><form data-acao="param-salvar">
         ${Object.keys(R.PARAM_PADRAO).map((k) => `<div class="param"><div><label class="f" for="p-${k}">${R.PARAM_NOME[k]}</label><p class="hint">${R.PARAM_AJUDA[k][1]}</p></div>
           <div class="pin"><input type="number" min="1" ${k === 'nota_minima_sem_comentario' ? 'max="5"' : ''} id="p-${k}" name="${k}" value="${R.param(c, k)}"><span>${R.PARAM_AJUDA[k][0]}</span></div></div>`).join('')}
         <button class="btn" style="margin-top:18px">Salvar</button></form></section>
+      ${lista('Coordenadores', 'coordenadores', c.coordenadores, [['nome', 'Nome']], 'Quem pede escolhe um deles em cada solicitação.')}
+      ${secaoMateriais(q)}
+      ${lista('Contas contábeis', 'contas', c.contas, [['codigo', 'Conta'], ['nome', 'Nome']])}
+      ${lista('Centros de custo', 'custos', c.custos, [['codigo', 'Código'], ['descricao', 'Nome'], ['area', 'Área'], ['cultura', 'Cultura'], ['centro', 'Fazenda'], ['dep', 'Departamento']], 'A fazenda e o departamento da solicitação dizem qual centro de custo entra sozinho.')}
+      ${secaoSap()}
       ${lista('Centros', 'centros', c.centros, [['codigo', 'Código'], ['descricao', 'Descrição']])}
       ${lista('Departamentos', 'departamentos', c.departamentos, [['nome', 'Nome']])}
       ${lista('Unidades', 'unidades', c.unidades, [['sigla', 'Sigla'], ['nome', 'Nome'], ['grupo', 'Grupo']])}
@@ -1053,7 +1109,7 @@ PAGINAS.admin = ([qual]) => {
   }
   const tem = (u) => u.email && u.ativo;
   const ordem = [...c.usuarios].sort((a, b) => (tem(b) - tem(a)) || a.nome.localeCompare(b.nome));
-  const papel = { solicitante: 'Solicitante', suprimentos: 'Comprador', admin: 'Administrador' };
+  const papel = PAPEIS;
   aoRenderizar(() => Promise.all(ordem.filter(tem).map(async (u) => {
     const ok = !!chaves[await Cripto.emailHash(u.email, App.cfg.sal)];
     const el = document.querySelector(`[data-chave="${u.id}"]`);
@@ -1101,16 +1157,18 @@ const PODE = dic({
   'salvar-sol': (fd) => !fd.get('sid') || daSol(fd, R.podeEditar),
   assumir: comprador, encaminhar: comprador, devolver: comprador, 'encerrar-pend': comprador, revisada: comprador,
   'rc-direto': comprador, oc: comprador, previsao: comprador, atraso: comprador, imob: comprador, juntar: comprador, 'criar-rc': comprador, 'rc-lote': comprador,
+  faturar: comprador, 'desfazer-fat': comprador, classificar: comprador,
   reenviar: (fd) => daSol(fd, R.podeResponder),
-  comentar: (fd) => daSol(fd, R.podeVer),
+  comentar: (fd) => daSol(fd, R.podeComentar),
   receber: (fd) => daSol(fd, R.podeReceber),
   avaliar: (fd) => daSol(fd, R.podeAvaliar),
   cancelar: (fd) => daSol(fd, R.podeCancelar),
   'trocar-senha': () => true,
-  'dar-acesso': eAdmin, papel: eAdmin, 'param-salvar': eAdmin, 'cad-salvar': eAdmin,
+  'dar-acesso': eAdmin, papel: eAdmin, 'param-salvar': eAdmin, 'cad-salvar': eAdmin, 'importar-base': eAdmin, 'mat-salvar': eAdmin, 'sap-layout': eAdmin,
 });
 /** Cliques que mudam dados. Os que só mudam a tela ficam liberados. */
-const PODE_CLIQUE = dic({ 'nova-senha': eAdmin, 'tirar-acesso': eAdmin, 'aplicar-sap': comprador, tirar: comprador, 'desfazer-montagem': comprador, exportar: comprador });
+const PODE_CLIQUE = dic({ 'nova-senha': eAdmin, 'tirar-acesso': eAdmin, 'aplicar-sap': comprador, tirar: comprador, 'desfazer-montagem': comprador, 'mat-excluir': eAdmin,
+  exportar: consulta, 'excel-aba': consulta, 'copiar-sap': comprador, 'copiar-de': comprador });
 /** Chamado uma vez, depois que todas as ações existem: cada uma passa a conferir a permissão antes de rodar. */
 function protegerAcoes() {
   for (const [nome, fn] of Object.entries(A)) {
@@ -1173,17 +1231,25 @@ A['salvar-sol'] = async (fd, form) => {
   const comum = { dep: fd.get('dep'), centro: fd.get('centro'), prio: fd.get('prio'), precisa: fd.get('precisa'), cat: fd.get('cat'),
     just: (fd.get('just') || '').trim(), impactos: (fd.get('impactos') || '').trim() || null, obs: (fd.get('obs') || '').trim() || null,
     para: (fd.get('para') || '').trim() || null, forn_sug: (fd.get('forn_sug') || '').trim() || null,
-    cobrar: fd.get('outro_cc') ? fd.get('cobrar') || null : null };
+    coord: (fd.get('coord') || '').trim().slice(0, 80) || null };
   if (!comum.dep) erros.push('Escolha o departamento.');
   if (!comum.centro) erros.push('Escolha o centro.');
   if (!R.PRIO[comum.prio]) erros.push('Escolha a prioridade.');
   if (!dataDe(fd, 'precisa')) erros.push('Informe até quando precisa receber.');
-  else if (!s0 && comum.precisa < R.hoje()) erros.push('A data de entrega não pode ser no passado.');
+  else if (R.PRIO[comum.prio] && (!s0 || s0.prio !== comum.prio || s0.precisa !== comum.precisa)) {
+    const minimo = R.primeiraData(cad(), comum.prio, s0?.criado);
+    const motivo = comprador() ? (fd.get('prazo_exc') || '').trim().slice(0, 200) : '';
+    if (comum.precisa < R.hoje()) erros.push('A data de entrega não pode ser no passado.');
+    else if (comum.precisa >= minimo) comum.prazo_exc = null;
+    else if (motivo) comum.prazo_exc = motivo;
+    else erros.push(comprador() ? `A data fica abaixo do mínimo da prioridade ${R.PRIO[comum.prio]}. Escreva por que liberar.`
+      : `Prioridade ${R.PRIO[comum.prio]}: a data precisa ser a partir de ${dataHora(minimo)}. Em emergência, fale com o comprador.`);
+  }
+  if (!comum.coord && (!s0 || s0.coord)) erros.push('Escolha o coordenador que solicitou a compra.');
+  if (comum.coord && comum.coord !== s0?.coord && cad().coordenadores.length && !cad().coordenadores.some((x) => x.nome === comum.coord)) erros.push('Escolha um coordenador da lista.');
   if (!['OPEX', 'CAPEX'].includes(comum.cat)) erros.push('Escolha a categoria (OPEX ou CAPEX).');
   if (!comum.just) erros.push('Diga para que será usado.');
   if (comum.prio === 'ALTA' && !comum.impactos) erros.push('Prioridade alta: diga o que acontece se não chegar a tempo.');
-  if (fd.get('outro_cc') && !comum.cobrar) erros.push('Escolha o centro de custo que vai pagar, ou desmarque “Cobrar de outro centro”.');
-  if (comum.cobrar && comum.cobrar === comum.centro) comum.cobrar = null;
   const itens = [];
   form.querySelectorAll('[data-item]').forEach((el, n) => {
     const g = (k) => el.querySelector(`[name$="-${k}"]`);
@@ -1203,7 +1269,7 @@ A['salvar-sol'] = async (fd, form) => {
     if (linkRef && !/^https?:\/\//i.test(linkRef)) erros.push(`${rot}o link deve começar com http:// ou https://.`);
     const emb = cad().unidades.find((u) => u.sigla === un)?.grupo === 'Embalagem' ? g('emb').value.trim() || null : null;
     itens.push({ titulo, qtd, un, emb, preco: preco == null || Number.isNaN(preco) ? null : preco, desc: g('desc').value.trim() || null,
-      marca: g('marca').value.trim() || null, sap: g('sap').value.trim() || null, link: linkRef || null, foto: g('foto').files[0] });
+      marca: g('marca').value.trim() || null, sap: g('sap').value.trim() || null, grupo: materialDe(g('sap').value)?.grupo || g('grupo').value.trim().slice(0, 60) || null, link: linkRef || null, foto: g('foto').files[0] });
   });
   if (erros.length) { alert(`Confira:\n• ${erros.join('\n• ')}`); return; }
   const anexos = await enviarArquivos(fd.getAll('anexos'));
@@ -1216,12 +1282,12 @@ A['salvar-sol'] = async (fd, form) => {
       const novo = { ...comum, ...(trav ? {} : it) };
       const nomes = { titulo: 'item', qtd: 'quantidade', un: 'unidade', emb: 'embalagem', preco: 'preço', desc: 'especificação', marca: 'marca', sap: 'código SAP', link: 'link',
         dep: 'departamento', centro: 'centro de entrega', prio: 'prioridade', precisa: 'data', cat: 'categoria', just: 'justificativa', impactos: 'impactos', obs: 'observações',
-        para: 'para quem', forn_sug: 'fornecedor sugerido', cobrar: 'centro de custo' };
+        para: 'para quem', forn_sug: 'fornecedor sugerido', coord: 'coordenador', grupo: 'grupo de material', prazo_exc: 'exceção de prazo' };
       const mud = Object.keys(novo).filter((k) => String(s[k] ?? '') !== String(novo[k] ?? ''));
       Object.assign(s, novo);
       s.anexos = [...(s.anexos || []), ...anexos, ...fotos];
       if (mud.length && !comprador() && s.resp && !s.pend) s.retornou_em = R.agora();
-      if (mud.length || anexos.length || fotos.length) reg(s, `Solicitação editada${mud.length ? `: ${mud.map((k) => nomes[k]).join(', ')}` : ''}${anexos.length + fotos.length ? ` (+${anexos.length + fotos.length} anexo)` : ''}.`);
+      if (mud.length || anexos.length || fotos.length) reg(s, `Solicitação editada${mud.length ? `: ${mud.map((k) => nomes[k]).join(', ')}` : ''}${novo.prazo_exc && mud.includes('prazo_exc') ? `. Prazo menor liberado: ${novo.prazo_exc}` : ''}${anexos.length + fotos.length ? ` (+${anexos.length + fotos.length} anexo)` : ''}.`);
     }, com(R.podeEditar));
     voltar(s0, 'Alterações salvas.');
     return;
@@ -1233,7 +1299,7 @@ A['salvar-sol'] = async (fd, form) => {
     const agora = R.agora();
     const s = { id: Dados.id('s_'), cod: `SOL-${agora.slice(2, 4)}${agora.slice(5, 7)}-${Cripto.aleatorio(5, 'ABCDEFGHJKMNPQRSTUVWXYZ23456789')}`,
       criado: agora, por: App.usuario.id, origem: 'app', ...comum, ...it, anexos: [...anexos, ...fotos], hist: [] };
-    reg(s, 'Solicitação criada.');
+    reg(s, `Solicitação criada.${comum.prazo_exc ? ` Prazo menor liberado: ${comum.prazo_exc}` : ''}`);
     await Dados.criar(s);
     criadas.push(s);
   }
@@ -1257,7 +1323,7 @@ A.devolver = async (fd) => {
   if (mont) await Dados.alterarMontagens((ms) => ms.map((m) => ({ ...m, itens: m.itens.filter((x) => x !== s.id) })));
   voltar(s, 'Devolvida ao solicitante para ajuste.');
 };
-A['encerrar-pend'] = async (fd) => { const s = sol(fd); await Dados.alterar(s.id, (x) => { x.pend = null; x.pend_em = null; reg(x, 'Ajuste resolvido por outro canal.'); }, emAberto); voltar(s, 'Pendência encerrada.'); };
+A['encerrar-pend'] = async (fd) => { const s = sol(fd); await Dados.alterar(s.id, (x) => { R.retomarPrazo(x, false); x.pend = null; x.pend_em = null; reg(x, 'Ajuste resolvido por outro canal.'); }, emAberto); voltar(s, 'Pendência encerrada.'); };
 A.revisada = async (fd) => { const s = sol(fd); await Dados.alterar(s.id, (x) => { x.retornou_em = null; reg(x, 'Ajuste revisado pelo comprador.'); }, emAberto); voltar(s); };
 A.reenviar = async (fd) => {
   const s = sol(fd);
@@ -1267,6 +1333,7 @@ A.reenviar = async (fd) => {
   await Dados.alterar(s.id, (x) => {
     x.anexos = [...(x.anexos || []), ...arq];
     reg(x, (txt || 'Ajustado.') + (arq.length ? `\nAnexos: ${arq.map((a) => a.nome).join(', ')}` : ''), 'resposta');
+    R.retomarPrazo(x, x.por === App.usuario.id); // recomeça do zero quando quem pediu devolve corrigido
     x.pend = null; x.pend_em = null; x.retornou_em = R.agora();
   }, com(R.podeResponder));
   voltar(s, 'Reenviada. A solicitação voltou para o comprador.');
@@ -1276,7 +1343,7 @@ A.comentar = async (fd) => {
   const txt = (fd.get('texto') || '').trim();
   const arq = await enviarArquivos([fd.get('arquivo')]);
   if (!txt && !arq.length) throw new Error('Escreva um comentário.');
-  await Dados.alterar(s.id, (x) => { x.anexos = [...(x.anexos || []), ...arq]; reg(x, (txt || '') + (arq.length ? `\nAnexo: ${arq[0].nome}` : ''), 'comentario'); }, com(R.podeVer));
+  await Dados.alterar(s.id, (x) => { x.anexos = [...(x.anexos || []), ...arq]; reg(x, (txt || '') + (arq.length ? `\nAnexo: ${arq[0].nome}` : ''), 'comentario'); }, com(R.podeComentar));
   App.sujo = false;
   ir(`#/s/${s.id}`);
   setTimeout(() => document.getElementById('historico')?.scrollIntoView(), 50);
@@ -1288,7 +1355,8 @@ async function aplicarRC(sids, numeroRc, data, regra = (s) => comprador() && R.l
   let n = Math.max(0, ...Dados.todas().filter((s) => s.rc === num).map((s) => s.item_rc || 0));
   const plano = new Map(sids.map((sid) => [sid, (n += 10)]));
   await Dados.alterarVarias(sids, (s) => {
-    s.rc = num; s.item_rc = plano.get(s.id); s.data_rc = data || R.hoje(); s.resp ||= App.usuario.id; s.pend = null; s.retornou_em = null;
+    if (s.pend) R.retomarPrazo(s, false);
+    s.rc = num; s.item_rc = plano.get(s.id); s.data_rc = data || R.hoje(); s.resp ||= App.usuario.id; s.pend = null; s.pend_em = null; s.retornou_em = null;
     reg(s, `Incluída na RC ${num}, item ${plano.get(s.id)}.`);
   }, regra);
   if (Dados.montagens().some((m) => m.itens.some((x) => plano.has(x)))) {
@@ -1314,10 +1382,12 @@ A.oc = async (fd, form) => {
   const valor = (fd.get('valor_oc') || '').trim() ? lerNum(fd.get('valor_oc')) : null;
   if (valor != null && !(valor > 0 && valor <= LIMITE.pedido)) throw new Error('Valor do pedido inválido.');
   if (valor != null && ids.length > 1) throw new Error('O valor do pedido vale para uma linha só. Lance o valor em cada solicitação ou importe o relatório do SAP.');
+  const classe = ids.length === 1 ? lerClassificacao(fd) : null;
   await Dados.alterarVarias(ids, (s) => {
     if (valor != null) { s.oc_valor = valor; s.oc_moeda = 'BRL'; s.oc_qtd = s.qtd; }
     s.oc = num; s.data_oc = dataDe(fd) || R.hoje(); if (forn) s.forn = forn; if (prev) s.prev = prev;
     reg(s, `Pedido (OC) ${num} emitido pelo Suprimentos${forn ? `. Fornecedor: ${forn}` : ''}${prev ? `. Previsão: ${dataCurta(prev)}` : ''}.`);
+    if (classe) aplicarClassificacao(s, classe);
   }, (s) => emAberto(s) && ['rc', 'oc'].includes(R.etapaItem(s)));
   if (ids.length === 1 && fd.get('sid')) voltar(Dados.sol(ids[0]), `Pedido ${num} registrado.`);
   else { flash(`Pedido ${num} lançado em ${plural(ids.length, 'linha', 'linhas')}. Agora elas estão em “Entrega”.`); ir(link('/compras', { aba: 'entrega' })); }
@@ -1335,15 +1405,16 @@ A.atraso = async (fd) => { const s = sol(fd); const m = fd.get('motivo'); if (!m
 A.imob = async (fd) => { const s = sol(fd); await Dados.alterar(s.id, (x) => { x.imob = (fd.get('numero') || '').trim() || null; reg(x, `Imobilizado / OI: ${x.imob || 'removido'}.`); }, comprador); voltar(s, 'Salvo.'); };
 A.receber = async (fd) => {
   const s = sol(fd);
-  const rec = fd.get('rec') || null;
-  if (rec && !R.RECEB[rec]) throw new Error('Escolha como a entrega chegou.');
+  const rec = fd.get('rec');
+  if (!R.RECEB[rec]) throw new Error('Escolha como a entrega chegou.');
   const obs = (fd.get('obs') || '').trim() || null;
-  if (rec && rec !== 'total' && !obs) throw new Error('Descreva o que veio faltando ou com problema.');
+  if (['parcial', 'defeito'].includes(rec) && !obs) throw new Error('Descreva o que veio faltando ou com problema.');
   await Dados.alterar(s.id, (x) => {
-    x.rec = rec; x.rec_obs = obs; x.data_rec = rec ? dataDe(fd) || R.hoje() : null;
-    reg(x, rec ? `${R.RECEB[rec]}${obs ? `: ${obs}` : ''}.` : 'Recebimento desfeito: ainda não chegou.');
+    x.rec = rec; x.rec_obs = obs; x.data_rec = rec === 'total' ? dataDe(fd) || R.hoje() : null;
+    if (rec !== 'total') x.data_fat = null; // volta para o comprador resolver com o fornecedor
+    reg(x, `${R.RECEB[rec]}${obs ? `: ${obs}` : ''}.`);
   }, com(R.podeReceber));
-  voltar(s, rec === 'total' ? 'Recebimento registrado. Compra concluída.' : 'Recebimento registrado.');
+  voltar(s, rec === 'total' ? 'Recebimento confirmado. Compra concluída.' : 'Registrado. A compra voltou para o comprador resolver.');
 };
 A.avaliar = async (fd) => {
   const s = sol(fd);
@@ -1471,18 +1542,20 @@ A['param-salvar'] = async (fd) => {
 };
 A['cad-salvar'] = async (fd, form) => {
   const nome = form.dataset.lista;
-  const chave = { centros: 'codigo', departamentos: 'nome', unidades: 'sigla', motivos: 'nome' }[nome];
+  const chave = { centros: 'codigo', departamentos: 'nome', unidades: 'sigla', motivos: 'nome', contas: 'codigo', custos: 'codigo', coordenadores: 'nome' }[nome];
+  const campos = ['descricao', 'nome', 'grupo', 'area', 'cultura', 'centro', 'dep'];
+  if (!chave) throw new Error('Cadastro inválido.');
   await Dados.alterarCad((c) => {
     const lista = c[nome] || (c[nome] = []);
     lista.forEach((x, i) => {
       x.ativo = fd.get(`${i}-ativo`) === 'on';
-      for (const k of ['descricao', 'nome', 'grupo']) if (fd.has(`${i}-${k}`) && k !== chave) x[k] = (fd.get(`${i}-${k}`) || '').trim() || null;
+      for (const k of campos) if (fd.has(`${i}-${k}`) && k !== chave) x[k] = (fd.get(`${i}-${k}`) || '').trim() || null;
     });
     const novo = (fd.get(`novo-${chave}`) || '').trim();
     if (novo) {
       if (lista.some((x) => String(x[chave]).toLowerCase() === novo.toLowerCase())) throw new Error(`“${novo}” já existe.`);
       const x = { [chave]: novo, ativo: true };
-      for (const k of ['descricao', 'nome', 'grupo']) if (fd.has(`novo-${k}`) && k !== chave) x[k] = (fd.get(`novo-${k}`) || '').trim() || null;
+      for (const k of campos) if (fd.has(`novo-${k}`) && k !== chave) x[k] = (fd.get(`novo-${k}`) || '').trim() || null;
       lista.push(x);
     }
   });
@@ -1547,24 +1620,15 @@ C['usar-sugestao'] = (el) => {
   g('qtd').focus();
 };
 C['remover-item'] = (el) => { el.closest('[data-item]').remove(); const f = document.getElementById('form-sol'); f._renumerar(); f._totais(); };
-async function copiar(botao, txt) {
+async function copiar(botao, txt, aviso) {
   try { await navigator.clipboard.writeText(txt); } catch {
     const ta = Object.assign(document.createElement('textarea'), { value: txt });
     document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove();
   }
   const antes = botao.dataset.rotulo || (botao.dataset.rotulo = botao.textContent);
-  botao.textContent = 'Copiado! Cole no SAP ou no Excel';
-  setTimeout(() => { botao.textContent = antes; }, 2500);
+  botao.textContent = aviso || 'Copiado! Cole no SAP';
+  setTimeout(() => { botao.textContent = antes; }, aviso ? 5000 : 2500);
 }
-C['copiar-sap'] = (el) => {
-  const linhas = document.getElementById('lote')._marcados().map((c) => c.closest('tr').dataset.sap);
-  if (el.dataset.comItem) copiar(el, [['Item RC', ...SAP_CAB].join('\t'), ...linhas.map((l, i) => `${(i + 1) * 10}\t${l}`)].join('\n'));
-  else copiar(el, [SAP_CAB.join('\t'), ...linhas].join('\n'));
-};
-C['copiar-de'] = (el) => {
-  const alvo = document.querySelector(el.dataset.alvo);
-  copiar(el, [alvo.dataset.sapCab, ...[...alvo.querySelectorAll('tr[data-sap]')].map((tr) => tr.dataset.sap)].join('\n'));
-};
 C.tirar = (el) => rodar(async () => {
   const { mid, sid } = el.dataset;
   await Dados.alterarMontagens((ms) => ms.map((m) => (m.id === mid ? { ...m, itens: m.itens.filter((x) => x !== sid) } : m)));
@@ -1606,23 +1670,6 @@ C['tirar-acesso'] = (el) => {
     render();
   });
 };
-C.exportar = () => {
-  const { q } = rota();
-  const lista = filtrar(Dados.todas().filter((s) => !R.aberta(s)), q);
-  const col = [['Solicitação', (s) => s.cod], ['Aberta em', (s) => dataHora(s.criado)], ['Solicitante', (s) => nomeDe(s.por)], ['Departamento', (s) => s.dep],
-    ['Centro', (s) => s.centro], ['Categoria', (s) => s.cat], ['Prioridade', (s) => R.PRIO[s.prio]], ['Item', (s) => s.titulo], ['Quantidade', (s) => numero(s.qtd)],
-    ['Unidade', (s) => s.un], ['Embalagem', (s) => s.emb], ['Preço unitário', (s) => (s.preco != null ? numero(s.preco) : '')], ['Valor estimado', (s) => (R.valor(s) != null ? numero(R.valor(s)) : '')],
-    ['Valor do pedido', (s) => (s.oc_valor != null ? numero(s.oc_valor) : '')], ['Moeda do pedido', (s) => (s.oc_valor != null ? s.oc_moeda || 'BRL' : '')],
-    ['Diferença pedido x estimado', (s) => (difPedido(s) ? numero(difPedido(s).dif) : '')],
-    ['Precisa até', (s) => dataHora(s.precisa)], ['RC', (s) => s.rc], ['Item RC', (s) => s.item_rc], ['Pedido', (s) => s.oc], ['Fornecedor', (s) => s.forn],
-    ['Recebido em', (s) => dataHora(s.data_rec)], ['Status', (s) => R.NOME[R.status(s)]], ['Prazo', (s) => R.prazo(s).texto], ['Motivo do atraso', (s) => s.atraso_motivo],
-    ['Nota', (s) => s.nota], ['Para quem', (s) => s.para], ['Cobrar em', (s) => s.cobrar], ['Fornecedor sugerido', (s) => s.forn_sug], ['Origem', (s) => s.origem]];
-  const csv = Planilha.paraCsv([col.map(([n]) => n), ...lista.map((s) => col.map(([, f]) => f(s)))]); // neutraliza fórmulas
-  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-  Object.assign(document.createElement('a'), { href: url, download: `compras-historico-${R.hoje()}.csv` }).click();
-  setTimeout(() => URL.revokeObjectURL(url), 5000);
-};
-
 // ------------------------------------------------------------------ eventos
 document.addEventListener('submit', (e) => {
   const form = e.target;
